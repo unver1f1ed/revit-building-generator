@@ -1,5 +1,4 @@
 using Autodesk.Revit.DB;
-using Autodesk.Revit.UI;
 using BuildingGen.Core;
 
 namespace BuildingGen.Addin;
@@ -17,6 +16,13 @@ internal static class Coloring
     private const string NoBuildMessage = "Спершу побудуй будівлю.";
 
     private const int GlassTransparency = 20;
+
+    private static readonly BuiltInCategory[] ThinCategories =
+    [
+        BuiltInCategory.OST_Walls, BuiltInCategory.OST_Floors, BuiltInCategory.OST_Windows, BuiltInCategory.OST_Doors,
+        BuiltInCategory.OST_GenericModel, BuiltInCategory.OST_Site, BuiltInCategory.OST_Planting,
+        BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_Columns
+    ];
 
     private static BuildRecord? _last;
 
@@ -115,21 +121,19 @@ internal static class Coloring
         try
         {
             view.DisplayStyle = colored ? DisplayStyle.FlatColors : DisplayStyle.ShadingWithEdges;
-            var glass = new OverrideGraphicSettings();
-            var walls = new OverrideGraphicSettings();
+            // Thin edges: with the default weights the lines of small details merge into dark spots.
+            foreach (var category in ThinCategories)
+            {
+                view.SetCategoryOverrides(new ElementId(category), new OverrideGraphicSettings().SetProjectionLineWeight(1));
+            }
+
+            var glass = new OverrideGraphicSettings().SetProjectionLineWeight(1);
             if (!colored)
             {
                 glass.SetSurfaceTransparency(GlassTransparency);
-                // Template walls are dark gray. Applies to this view only, and not on a dark canvas:
-                // Revit would turn the light tone into brown there.
-                if (UIThemeManager.CurrentCanvasTheme == UITheme.Light && FindSolidFill(view.Document) is { } solid)
-                {
-                    walls = Overrides(solid, new Color(226, 220, 208));
-                }
             }
 
             view.SetCategoryOverrides(new ElementId(BuiltInCategory.OST_CurtainWallPanels), glass);
-            view.SetCategoryOverrides(new ElementId(BuiltInCategory.OST_Walls), walls);
         }
         catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException)
         {

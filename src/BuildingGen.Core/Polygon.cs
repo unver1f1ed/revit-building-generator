@@ -19,6 +19,14 @@ internal static class Polygon
         return inside;
     }
 
+    public static double DistanceToEdge(IReadOnlyList<PlanPoint> polygon, PlanPoint p)
+    {
+        var best = double.MaxValue;
+        for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
+            best = Math.Min(best, DistanceToSegment(p, polygon[j], polygon[i]));
+        return best;
+    }
+
     private static double DistanceToSegment(PlanPoint p, PlanPoint a, PlanPoint b)
     {
         double dx = b.X - a.X, dy = b.Y - a.Y;

@@ -14,7 +14,12 @@ public enum WallFill
 public enum OpeningKind
 {
     Window,
-    Door
+
+    /// <summary>The entrance.</summary>
+    Door,
+
+    /// <summary>Leads to a balcony or a terrace.</summary>
+    BalconyDoor
 }
 
 public enum FloorUse

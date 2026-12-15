@@ -69,4 +69,12 @@ public sealed record BuildingParameters
     public double WindowStep { get; init; } = 3;
 
     public BuildingUse Use { get; init; } = BuildingUse.Office;
+
+    public FacadeTone Tone { get; init; } = FacadeTone.Light;
+
+    /// <summary>Bands, window surrounds, balconies, terraces, entrance, parapet and roof equipment.</summary>
+    public bool Details { get; init; } = true;
+
+    /// <summary>Lawn, paving and trees around the building.</summary>
+    public bool Site { get; init; } = true;
 }

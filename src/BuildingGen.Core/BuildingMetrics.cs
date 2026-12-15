@@ -22,6 +22,9 @@ public sealed record BuildingMetrics(
     public const double WindowWidth = 1.2;
     public const double WindowHeight = 1.5;
 
+    /// <summary>Glass of a nominal balcony door, square meters.</summary>
+    private const double BalconyDoorGlass = 1.6;
+
     /// <summary>0..1.</summary>
     public double GlazedShare => FacadeArea > 0 ? GlazedArea / FacadeArea : 0;
 
@@ -85,7 +88,8 @@ public sealed record BuildingMetrics(
 
     private static double GlazedOf(FloorPlan floor) =>
         floor.Walls.Where(w => w.Fill == WallFill.Glass).Sum(w => Length(w) * floor.Height)
-        + WindowsOf(floor) * WindowWidth * WindowHeight;
+        + WindowsOf(floor) * WindowWidth * WindowHeight
+        + floor.Walls.Sum(w => w.Openings.Count(o => o.Kind == OpeningKind.BalconyDoor)) * BalconyDoorGlass;
 
     private static int WindowsOf(FloorPlan floor) =>
         floor.Walls.Sum(w => w.Openings.Count(o => o.Kind == OpeningKind.Window));

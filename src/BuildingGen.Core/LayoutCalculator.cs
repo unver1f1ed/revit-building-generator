@@ -71,14 +71,15 @@ public static class LayoutCalculator
             if (i > 0)
                 columns = columns.Where(c => Polygon.ContainsOrTouches(outline, c, ParameterLimits.Tolerance)).ToList();
 
+            var use = UseOf(p.Use, i, p.Floors);
             floors.Add(new FloorPlan(
                 elevations[i],
                 p.FloorHeight,
                 outline,
-                BuildWalls(outline, p.Facade, i, p.WindowStep),
+                BuildWalls(outline, p.Facade, i, p.WindowStep, p.Details && use == FloorUse.Residential),
                 columns,
                 scale == 1 ? groundArea : groundArea * scale * scale,
-                UseOf(p.Use, i, p.Floors)));
+                use));
         }
         return floors;
     }
@@ -124,7 +125,15 @@ public static class LayoutCalculator
     /// <summary>A window center is never closer than this to the door, meters.</summary>
     private const double DoorWindowGap = 1.8;
 
-    private static List<WallSegment> BuildWalls(PlanPoint[] outline, FacadeStyle style, int floor, double windowStep)
+    internal const double BalconyWidth = 2.6;
+
+    /// <summary>A balcony next to an inner corner must not run into the other wall, meters.</summary>
+    private const double BalconyEdgeMargin = BalconyWidth / 2 + BuildingDetails.BalconyDepth + 0.3;
+
+    /// <summary>With windows closer than this a balcony would cover the windows next to it, meters.</summary>
+    private const double MinBalconyStep = 2.4;
+
+    private static List<WallSegment> BuildWalls(PlanPoint[] outline, FacadeStyle style, int floor, double windowStep, bool balconies)
     {
         var glass = style == FacadeStyle.Glass || (style == FacadeStyle.Mixed && floor == 0);
         var windows = style == FacadeStyle.Windows || (style == FacadeStyle.Mixed && floor > 0);
@@ -156,9 +165,17 @@ public static class LayoutCalculator
             if (entrance)
                 openings.Add(new WallOpening(OpeningKind.Door, length / 2));
             if (windows)
+            {
+                var index = 0;
                 foreach (var offset in WindowOffsets(length, windowStep))
+                {
+                    // Every second window above the ground floor of a residential building is a balcony door.
+                    var balcony = balconies && floor > 0 && windowStep >= MinBalconyStep && index++ % 2 == 1
+                                  && offset >= BalconyEdgeMargin && length - offset >= BalconyEdgeMargin;
                     if (!entrance || Math.Abs(offset - length / 2) >= DoorWindowGap - 1e-9)
-                        openings.Add(new WallOpening(OpeningKind.Window, offset));
+                        openings.Add(new WallOpening(balcony ? OpeningKind.BalconyDoor : OpeningKind.Window, offset));
+                }
+            }
             openings.Sort((x, y) => x.Offset.CompareTo(y.Offset));
             walls.Add(new WallSegment(a, b, WallFill.Solid, openings));
         }

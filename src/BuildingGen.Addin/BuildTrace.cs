@@ -18,18 +18,24 @@ internal static class BuildTrace
     /// <summary>Writes the time since the previous phase and restarts the stopwatch.</summary>
     public static void Phase(string name, Stopwatch watch)
     {
-        if (Enabled)
+        Note($"{name}: {watch.ElapsedMilliseconds} ms");
+        watch.Restart();
+    }
+
+    public static void Note(string text)
+    {
+        if (!Enabled)
         {
-            try
-            {
-                File.AppendAllText(LogPath, $"{name}: {watch.ElapsedMilliseconds} ms{Environment.NewLine}");
-            }
-            catch (IOException)
-            {
-                // Timing is optional and must not break a build.
-            }
+            return;
         }
 
-        watch.Restart();
+        try
+        {
+            File.AppendAllText(LogPath, text + Environment.NewLine);
+        }
+        catch (IOException)
+        {
+            // Tracing is optional and must not break a build.
+        }
     }
 }

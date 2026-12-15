@@ -71,6 +71,8 @@ public partial class GeneratorWindow : Window
             SizeToContent = SizeToContent.Manual;
             MinHeight = _fullMinHeight;
             Height = _fullHeight;
+            // A compact window is often kept at the bottom of the screen.
+            Top = Math.Max(SystemParameters.WorkArea.Top, Math.Min(Top, SystemParameters.WorkArea.Bottom - _fullHeight));
             return;
         }
         _fullHeight = ActualHeight;

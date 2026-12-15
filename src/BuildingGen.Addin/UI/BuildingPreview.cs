@@ -12,7 +12,9 @@ namespace BuildingGen.Addin.UI;
 /// <param name="Colors">[floor][wall] like FloorPlan.Walls, null for plain materials.</param>
 /// <param name="Sun">Unit vector towards the sun: east, north, up.</param>
 public sealed record PreviewScene(
+    BuildingParameters Parameters,
     BuildingLayout Layout,
+    IReadOnlyList<DetailGroup> Details,
     IReadOnlyList<IReadOnlyList<Rgb>>? Colors,
     Neighbor? Neighbor,
     (double East, double North, double Up) Sun);
@@ -44,7 +46,12 @@ public sealed class BuildingPreview : Border
     private const double BandOffset = 0.12;
     private const double BandHeight = 0.3;
 
-    private static readonly Material WallMaterial = Paint(226, 219, 205);
+    /// <summary>The preview draws walls without thickness. Details start just outside the painted windows.</summary>
+    internal static readonly DetailSizes Sizes = new(WallHalf: 0.06);
+
+    /// <summary>With more bodies than this only the large ones are drawn.</summary>
+    private const int MaxPrisms = 5000;
+
     private static readonly Material BandMaterial = Paint(250, 250, 248);
     private static readonly Material SlabMaterial = Paint(214, 218, 224);
     private static readonly Material GlassMaterial = Paint(104, 163, 206);
@@ -55,6 +62,25 @@ public sealed class BuildingPreview : Border
     private static readonly Material GroundMaterial = Flat(224, 231, 224);
     private static readonly Color ShadowColor = Color.FromRgb(170, 180, 178);
     private static readonly Material NorthMaterial = Flat(179, 38, 30);
+
+    private static readonly Dictionary<DetailMaterial, Material> DetailMaterials = new()
+    {
+        [DetailMaterial.Metal] = Paint(66, 73, 82),
+        [DetailMaterial.Aluminium] = MullionMaterial,
+        [DetailMaterial.Railing] = Paint(176, 208, 224),
+        [DetailMaterial.Roof] = Paint(140, 144, 150),
+        [DetailMaterial.Deck] = Paint(158, 124, 92),
+        [DetailMaterial.Paving] = Paint(206, 206, 202),
+        [DetailMaterial.Foliage] = Paint(98, 146, 84),
+        [DetailMaterial.Bark] = Paint(112, 84, 62),
+    };
+
+    private static readonly Dictionary<FacadeTone, (Material Wall, Material Ground, Material Trim)> ToneMaterials =
+        Enum.GetValues<FacadeTone>().ToDictionary(t => t, t =>
+        {
+            var colors = ToneColors.Of(t);
+            return (Paint(colors.Wall), Paint(colors.Ground), Paint(colors.Trim));
+        });
 
     private readonly PerspectiveCamera _camera = new() { FieldOfView = FieldOfView, UpDirection = new Vector3D(0, 0, 1) };
     private readonly ModelVisual3D _root = new();
@@ -194,26 +220,28 @@ public sealed class BuildingPreview : Border
 
         var groundRadius = plan * 1.35 + height * 0.45 + 6;
         var ground = Circle(middleX, middleY, groundRadius);
-        Of(GroundMaterial).Fan(ground, -0.02);
-        AddNorthArrow(Of(NorthMaterial), middleX, middleY + groundRadius * 0.86, groundRadius * 0.07);
+        var level = BuildingDetails.GroundLevel(scene.Parameters);
+        Of(GroundMaterial).Fan(ground, level - 0.02);
+        AddNorthArrow(Of(NorthMaterial), middleX, middleY + groundRadius * 0.86, groundRadius * 0.07, level + 0.06);
 
         var colorMaterials = new Dictionary<Rgb, Material>();
         var shown = Math.Min(floors.Count, _shownFloors);
         for (var i = 0; i < shown; i++)
-            AddFloor(floors[i], i, scene.Colors, Of, colorMaterials, i == shown - 1);
+            AddFloor(floors[i], i, scene, Of, colorMaterials, i == shown - 1);
+        AddDetails(scene, shown, Of);
 
         if (neighbor is not null)
         {
             var box = Of(NeighborMaterial);
             for (var i = 0; i < neighbor.Length; i++)
-                box.Wall(neighbor[i], neighbor[(i + 1) % neighbor.Length], 0, scene.Neighbor!.Height, 0);
+                box.Wall(neighbor[i], neighbor[(i + 1) % neighbor.Length], level, scene.Neighbor!.Height, 0);
             box.Fan(neighbor, scene.Neighbor!.Height);
         }
 
         var group = new Model3DGroup();
         var light = AddLights(group, scene);
         if (scene.Sun.Up > 0)
-            AddShadow(Of(ShadowMaterial(light)), scene, shown, neighbor, ground);
+            AddShadow(Of(ShadowMaterial(light)), scene, shown, neighbor, ground, level);
         foreach (var (material, batch) in batches)
         {
             if (batch.ToModel(material) is { } model)
@@ -224,9 +252,33 @@ public sealed class BuildingPreview : Border
         PlaceCamera();
     }
 
-    private static void AddFloor(FloorPlan floor, int index, IReadOnlyList<IReadOnlyList<Rgb>>? colors,
+    private static void AddDetails(PreviewScene scene, int shown, Func<Material, Batch> of)
+    {
+        var tone = ToneMaterials[scene.Parameters.Tone];
+        var many = scene.Details.Sum(g => g.Prisms.Count) > MaxPrisms;
+        foreach (var group in scene.Details.Where(g => g.Floor < shown))
+        foreach (var prism in group.Prisms)
+        {
+            // The round ground of the preview replaces the lawn.
+            if (prism.Material == DetailMaterial.Lawn || (many && prism.Hole is null && group.Kind == DetailKind.Facade && group.Floor > 0))
+                continue;
+            var material = prism.Material switch
+            {
+                DetailMaterial.Wall => tone.Wall,
+                DetailMaterial.Plinth => tone.Ground,
+                DetailMaterial.Trim => tone.Trim,
+                _ => DetailMaterials[prism.Material],
+            };
+            of(material).Prism(prism);
+        }
+    }
+
+    private static void AddFloor(FloorPlan floor, int index, PreviewScene scene,
         Func<Material, Batch> of, Dictionary<Rgb, Material> colorMaterials, bool roof)
     {
+        var colors = scene.Colors;
+        var details = scene.Parameters.Details;
+        var tone = ToneMaterials[scene.Parameters.Tone];
         double bottom = floor.Elevation, top = floor.Elevation + floor.Height;
         // While the sun is being counted the colors can belong to the previous shape.
         var floorColors = colors is not null && index < colors.Count && colors[index].Count == floor.Walls.Count
@@ -236,7 +288,7 @@ public sealed class BuildingPreview : Border
         {
             var wall = floor.Walls[w];
             var glass = wall.Fill == WallFill.Glass;
-            var material = glass ? GlassMaterial : WallMaterial;
+            var material = glass ? GlassMaterial : index == 0 ? tone.Ground : tone.Wall;
             if (floorColors is not null)
             {
                 var color = floorColors[w];
@@ -253,7 +305,7 @@ public sealed class BuildingPreview : Border
 
             if (glass)
             {
-                var parts = Math.Max(1, (int)Math.Round(length / 1.5));
+                var parts = details ? 1 : BuildingDetails.PanelCount(length);
                 for (var k = 1; k < parts; k++)
                 {
                     var middle = length * k / parts;
@@ -266,10 +318,12 @@ public sealed class BuildingPreview : Border
                 var half = window ? BuildingMetrics.WindowWidth / 2 : 0.6;
                 var low = window ? bottom + Math.Min(0.9, floor.Height - BuildingMetrics.WindowHeight - 0.2) : bottom;
                 var high = window ? low + BuildingMetrics.WindowHeight : bottom + 2.2;
-                of(window ? WindowMaterial : DoorMaterial)
+                of(opening.Kind == OpeningKind.Door ? DoorMaterial : WindowMaterial)
                     .Wall(At(opening.Offset - half), At(opening.Offset + half), low, high, OpeningOffset);
             }
             // The edge of the slab draws the line between floors.
+            if (details)
+                continue;
             if (index > 0)
                 of(BandMaterial).Wall(wall.Start, wall.End, bottom, bottom + BandHeight, BandOffset);
             if (roof)
@@ -283,7 +337,8 @@ public sealed class BuildingPreview : Border
     }
 
     /// <summary>Drops every wall and slab onto the ground along the sun ray. Only the ground shows the shadow.</summary>
-    private static void AddShadow(Batch shadow, PreviewScene scene, int shown, PlanPoint[]? neighbor, PlanPoint[] ground)
+    private static void AddShadow(Batch shadow, PreviewScene scene, int shown, PlanPoint[]? neighbor, PlanPoint[] ground,
+        double level)
     {
         var sun = scene.Sun;
         var horizontal = Math.Sqrt(sun.East * sun.East + sun.North * sun.North);
@@ -296,6 +351,8 @@ public sealed class BuildingPreview : Border
             Cast(floor.Outline, floor.Elevation, floor.Elevation + floor.Height);
         if (neighbor is not null)
             Cast(neighbor, 0, scene.Neighbor!.Height);
+        foreach (var crown in scene.Details.Where(g => g.Kind == DetailKind.Trees).SelectMany(g => g.Prisms))
+            Cast(crown.Outline, crown.Bottom, crown.Top);
 
         void Cast(IReadOnlyList<PlanPoint> outline, double bottom, double top)
         {
@@ -309,7 +366,7 @@ public sealed class BuildingPreview : Border
                 Add([Drop(outline[t[i]], top), Drop(outline[t[i + 1]], top), Drop(outline[t[i + 2]], top)]);
         }
 
-        PlanPoint Drop(PlanPoint p, double z) => new(p.X + shiftX * z, p.Y + shiftY * z);
+        PlanPoint Drop(PlanPoint p, double z) => new(p.X + shiftX * (z - level), p.Y + shiftY * (z - level));
 
         void Add(PlanPoint[] polygon)
         {
@@ -319,7 +376,8 @@ public sealed class BuildingPreview : Border
             // All pieces must face up, or overlapping ones would be lit differently.
             if (SignedArea(clipped) < 0)
                 clipped.Reverse();
-            shadow.Fan(clipped, 0.03);
+            // Above the paving, which is the highest flat part of the ground.
+            shadow.Fan(clipped, level + 0.08);
         }
     }
 
@@ -406,12 +464,12 @@ public sealed class BuildingPreview : Border
         }
     }
 
-    private static void AddNorthArrow(Batch batch, double x, double y, double size)
+    private static void AddNorthArrow(Batch batch, double x, double y, double size, double z)
     {
         var tip = new PlanPoint(x, y + size);
         var notch = new PlanPoint(x, y - size * 0.5);
-        batch.Fan([tip, new(x - size * 0.7, y - size), notch], 0.05);
-        batch.Fan([tip, notch, new(x + size * 0.7, y - size)], 0.05);
+        batch.Fan([tip, new(x - size * 0.7, y - size), notch], z);
+        batch.Fan([tip, notch, new(x + size * 0.7, y - size)], z);
     }
 
     private static PlanPoint[] Circle(double x, double y, double radius) =>
@@ -436,6 +494,8 @@ public sealed class BuildingPreview : Border
         _camera.NearPlaneDistance = Math.Max(distance - _radius * 3, distance * 0.05);
         _camera.FarPlaneDistance = distance + _radius * 6;
     }
+
+    private static Material Paint(Rgb color) => Paint(color.R, color.G, color.B);
 
     private static Material Paint(byte r, byte g, byte b)
     {
@@ -485,6 +545,30 @@ public sealed class BuildingPreview : Border
             foreach (var i in triangles)
                 _indices.Add(first + i);
         }
+
+        public void Prism(DetailPrism prism)
+        {
+            var bottom = prism.Outline;
+            var top = prism.TopOutline;
+            var count = bottom.Count;
+            for (var i = 0; i < count; i++)
+            {
+                var k = (i + 1) % count;
+                Add(At(bottom[i], prism.Bottom), At(bottom[k], prism.Bottom), At(top[k], prism.Top), At(top[i], prism.Top));
+                if (prism.Hole is not { } hole)
+                    continue;
+                Add(At(hole[k], prism.Bottom), At(hole[i], prism.Bottom), At(hole[i], prism.Top), At(hole[k], prism.Top));
+                Add(At(bottom[i], prism.Top), At(bottom[k], prism.Top), At(hole[k], prism.Top), At(hole[i], prism.Top));
+                Add(At(hole[i], prism.Bottom), At(hole[k], prism.Bottom), At(bottom[k], prism.Bottom), At(bottom[i], prism.Bottom));
+            }
+            if (prism.Hole is not null)
+                return;
+            var triangles = Triangulation.Triangulate(bottom);
+            Polygon(top, triangles, prism.Top);
+            Polygon(bottom, triangles, prism.Bottom);
+        }
+
+        private static Point3D At(PlanPoint p, double z) => new(p.X, p.Y, z);
 
         /// <summary>Convex counter-clockwise polygon facing up.</summary>
         public void Fan(IReadOnlyList<PlanPoint> convex, double z) =>

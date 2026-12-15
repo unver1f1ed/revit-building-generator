@@ -589,6 +589,21 @@
 
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
+                                <TextBlock Text="Оздоблення" FontWeight="SemiBold" Foreground="{StaticResource Muted}" FontSize="12"/>
+                                <ListBox Style="{StaticResource Segmented}" Margin="-2,4,-2,3"
+                                         ItemsSource="{Binding ToneOptions}" DisplayMemberPath="Title"
+                                         SelectedValuePath="Tone" SelectedValue="{Binding Tone}"/>
+                                <CheckBox Style="{StaticResource SwitchBox}" Content="Архітектурні деталі" Margin="0,5"
+                                          IsChecked="{Binding HasDetails}"/>
+                                <TextBlock Style="{StaticResource HintText}"
+                                           Text="Пояси, цоколь, обрамлення вікон, вхід зі сходами, парапет, тераси й обладнання на даху. Балкони мають житлові поверхи з вікнами."/>
+                                <CheckBox Style="{StaticResource SwitchBox}" Content="Благоустрій: газон, доріжки, дерева" Margin="0,7,0,3"
+                                          IsChecked="{Binding HasSite}"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
                                 <TextBlock Text="Призначення" FontWeight="SemiBold" Foreground="{StaticResource Muted}" FontSize="12"/>
                                 <ListBox Style="{StaticResource Segmented}" Margin="-2,4,-2,3"
                                          ItemsSource="{Binding UseOptions}" DisplayMemberPath="Title"

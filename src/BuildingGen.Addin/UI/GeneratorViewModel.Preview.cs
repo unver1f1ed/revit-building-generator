@@ -29,6 +29,7 @@ public sealed partial class GeneratorViewModel
     private BuildingParameters? _layoutParameters;
     private BuildingLayout? _layout;
     private BuildingMetrics? _metrics;
+    private IReadOnlyList<DetailGroup> _details = [];
     private (BuildingLayout Layout, DisplayOptions Display)? _sunInput;
     private IReadOnlyList<IReadOnlyList<Rgb>>? _sunColors;
 
@@ -165,6 +166,7 @@ public sealed partial class GeneratorViewModel
             _layoutParameters = parameters;
             _layout = LayoutCalculator.Calculate(parameters);
             _metrics = BuildingMetrics.Calculate(_layout);
+            _details = BuildingDetails.Calculate(parameters, _layout, BuildingPreview.Sizes);
             RaiseMetrics();
         }
 
@@ -173,7 +175,8 @@ public sealed partial class GeneratorViewModel
         if (bySun)
             RequestSun(_layout, display);
         var colors = bySun ? _sunColors : FacadePalette.Colors(_layout, display);
-        Scene = new PreviewScene(_layout, colors, display.Neighbor, SunCalculator.Direction(display.Latitude, display.Date, _hour));
+        Scene = new PreviewScene(parameters, _layout, _details, colors, display.Neighbor,
+            SunCalculator.Direction(display.Latitude, display.Date, _hour));
     }
 
     /// <summary>Counts the sun off the UI thread. One calculation at a time: the latest input is counted next.</summary>

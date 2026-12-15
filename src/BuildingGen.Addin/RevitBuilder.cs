@@ -18,6 +18,9 @@ internal static class RevitBuilder
     private const string GridPrefix = "GEN-";
     private const string ViewName = "GEN 3D";
 
+    /// <summary>The top columns end inside the roof slab, so their edges do not show through the roof, meters.</summary>
+    private const double ColumnTopGap = 0.1;
+
     // Base level, top level, base offset, top offset. Structural columns normally use the first set.
     private static readonly (BuiltInParameter BaseLevel, BuiltInParameter TopLevel, BuiltInParameter BaseOffset, BuiltInParameter TopOffset)[] ColumnParameterSets =
     [
@@ -114,8 +117,9 @@ internal static class RevitBuilder
         {
             var name = n == 1 ? ViewName : ViewName + " " + n;
             var existing = views.FirstOrDefault(v => v.Name == name);
-            if (existing is View3D { IsTemplate: false, IsPerspective: false })
+            if (existing is View3D { IsTemplate: false, IsPerspective: false } own)
             {
+                UpdateBackground(own);
                 return existing.Id;
             }
 
@@ -145,10 +149,13 @@ internal static class RevitBuilder
         Hide(BuiltInCategory.OST_Levels);
         Hide(BuiltInCategory.OST_VolumeOfInterest);
         Hide(BuiltInCategory.OST_Grids);
-        // Revit draws edges white on a dark canvas and black on a light one: the background must keep them visible.
-        Try(() => view.SetBackground(UIThemeManager.CurrentCanvasTheme == UITheme.Dark
-            ? ViewDisplayBackground.CreateGradient(new Color(30, 44, 66), new Color(84, 106, 130), new Color(52, 58, 64))
-            : ViewDisplayBackground.CreateGradient(new Color(190, 218, 243), new Color(245, 248, 252), new Color(226, 226, 220))));
+        Try(() => view.SetBackground(Background(UIThemeManager.CurrentCanvasTheme)));
+        Try(() =>
+        {
+            var model = view.GetViewDisplayModel();
+            model.SmoothEdges = true;
+            view.SetViewDisplayModel(model);
+        });
         Try(() =>
         {
             // Light from the viewer side: the default light leaves the front facade almost black.
@@ -187,6 +194,32 @@ internal static class RevitBuilder
                 // Cosmetic only: a view template may forbid the change.
             }
         }
+    }
+
+    /// <summary>Revit draws edges white on a dark canvas and black on a light one: the background must keep them visible.</summary>
+    private static ViewDisplayBackground Background(UITheme theme) => theme == UITheme.Dark
+        ? ViewDisplayBackground.CreateGradient(new Color(30, 44, 66), new Color(84, 106, 130), new Color(52, 58, 64))
+        : ViewDisplayBackground.CreateGradient(new Color(190, 218, 243), new Color(245, 248, 252), new Color(226, 226, 220));
+
+    /// <summary>Follows a change of the canvas theme. A background set by the user is kept.</summary>
+    private static void UpdateBackground(View3D view)
+    {
+        var theme = UIThemeManager.CurrentCanvasTheme;
+        var other = Background(theme == UITheme.Dark ? UITheme.Light : UITheme.Dark);
+        try
+        {
+            if (view.GetBackground() is { Type: ViewDisplayBackgroundType.Gradient } current
+                && Same(current.SkyColor, other.SkyColor) && Same(current.GroundColor, other.GroundColor))
+            {
+                view.SetBackground(Background(theme));
+            }
+        }
+        catch (Autodesk.Revit.Exceptions.ApplicationException)
+        {
+            // Cosmetic only: a view template may forbid the change.
+        }
+
+        static bool Same(Color a, Color b) => a.IsValid && b.IsValid && a.Red == b.Red && a.Green == b.Green && a.Blue == b.Blue;
     }
 
     private static void ShowView(UIDocument uiDoc, ElementId viewId)
@@ -233,7 +266,8 @@ internal static class RevitBuilder
         count += levels.Count;
         BuildTrace.Phase("levels", watch);
 
-        var facade = FacadeBuilder.Build(doc, p, layout, levels, wallType, warnings);
+        var materials = Materials.Ensure(doc, p.Tone);
+        var facade = FacadeBuilder.Build(doc, p, layout, levels, wallType, materials, warnings);
         count += facade.Count;
         walls.AddRange(facade.Walls);
         watch.Restart();
@@ -281,7 +315,7 @@ internal static class RevitBuilder
         }
 
         BuildTrace.Phase("columns", watch);
-        return count;
+        return count + DetailBuilder.Build(doc, p, layout, facade.Sizes, materials, warnings);
     }
 
     /// <summary>
@@ -370,7 +404,7 @@ internal static class RevitBuilder
         return floor;
     }
 
-    private static CurveLoop OutlineLoop(IReadOnlyList<PlanPoint> outline, double z)
+    internal static CurveLoop OutlineLoop(IReadOnlyList<PlanPoint> outline, double z)
     {
         var loop = new CurveLoop();
         for (var i = 0; i < outline.Count; i++)
@@ -400,7 +434,7 @@ internal static class RevitBuilder
             var level = levels[i];
             // The top storey has no level above it: the top is the same level plus one floor height.
             var topLevel = i + 1 < levels.Count ? levels[i + 1] : level;
-            var topOffset = i + 1 < levels.Count ? 0 : Feet(layout.Floors[i].Height);
+            var topOffset = i + 1 < levels.Count ? 0 : Feet(layout.Floors[i].Height - ColumnTopGap);
             foreach (var position in layout.Floors[i].Columns)
             {
                 var column = doc.Create.NewFamilyInstance(Point(position, level.Elevation), symbol, level, structuralType);
@@ -451,9 +485,9 @@ internal static class RevitBuilder
 
     /// <summary>
     /// Deletes everything generated earlier and returns how many elements it found.
-    /// The glass wall type is kept for rebuilds and removed only by Clear.
+    /// Own types and materials are kept for rebuilds and removed only by Clear.
     /// </summary>
-    private static int DeleteGenerated(Document doc, bool deleteGlassType)
+    private static int DeleteGenerated(Document doc, bool deleteTypes)
     {
         var commentsId = new ElementId(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
         var marked = new FilteredElementCollector(doc)
@@ -477,40 +511,40 @@ internal static class RevitBuilder
         DeleteExisting(doc, marked);
         DeleteExisting(doc, levels);
         DeleteExisting(doc, grids);
-        if (deleteGlassType)
+        if (deleteTypes)
         {
-            DeleteGlassType(doc);
+            DeleteTypes(doc);
         }
 
         return marked.Count + levels.Count + grids.Count;
     }
 
-    private static void DeleteGlassType(Document doc)
+    private static void DeleteTypes(Document doc)
     {
-        var type = new FilteredElementCollector(doc)
+        var types = new FilteredElementCollector(doc)
             .OfClass(typeof(WallType))
-            .FirstOrDefault(t => t.Name == FacadeBuilder.GlassTypeName);
-        if (type is null)
-        {
-            return;
-        }
+            .Where(t => FacadeBuilder.OwnTypeNames.Contains(t.Name))
+            .Select(t => t.Id)
+            .ToList();
 
-        // Deleting a type deletes its instances, so a type used by walls of the user stays.
-        var used = new FilteredElementCollector(doc).OfClass(typeof(Wall)).Any(w => w.GetTypeId() == type.Id);
+        // Deleting a type deletes its instances, so nothing is removed while walls of the user need it.
+        var used = new FilteredElementCollector(doc).OfClass(typeof(Wall)).Any(w => types.Contains(w.GetTypeId()));
         if (used)
         {
             return;
         }
 
-        doc.Delete(type.Id);
-        foreach (var owner in new[] { typeof(PanelType), typeof(Material) })
+        types.AddRange(new FilteredElementCollector(doc)
+            .OfClass(typeof(PanelType))
+            .Where(t => t.Name == FacadeBuilder.GlassTypeName)
+            .Select(t => t.Id));
+        types.AddRange(FacadeBuilder.UnusedOwnSymbols(doc));
+        DeleteExisting(doc, types);
+
+        // A window or door that the user placed with an own type still needs its materials.
+        if (!FacadeBuilder.HasOwnSymbols(doc))
         {
-            var own = new FilteredElementCollector(doc).OfClass(owner)
-                .FirstOrDefault(e => e.Name == FacadeBuilder.GlassTypeName);
-            if (own is not null)
-            {
-                doc.Delete(own.Id);
-            }
+            Materials.Delete(doc);
         }
     }
 

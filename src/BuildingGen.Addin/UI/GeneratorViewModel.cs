@@ -9,6 +9,8 @@ public sealed record FacadeOption(FacadeStyle Style, string Title);
 
 public sealed record UseOption(BuildingUse Use, string Title);
 
+public sealed record ToneOption(FacadeTone Tone, string Title);
+
 public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
 {
     private readonly IBuildingService _service;
@@ -23,6 +25,9 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
     private FootprintShape _shape;
     private FacadeStyle _facade;
     private BuildingUse _use;
+    private FacadeTone _tone;
+    private bool _hasDetails;
+    private bool _hasSite;
     private BuildingParameters? _lastInput;
     private bool _lastIsDraft;
     private IReadOnlyList<string> _validationErrors = [];
@@ -42,6 +47,9 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
         _shape = _defaults.Shape;
         _facade = _defaults.Facade;
         _use = _defaults.Use;
+        _tone = _defaults.Tone;
+        _hasDetails = _defaults.Details;
+        _hasSite = _defaults.Site;
 
         Floors = new NumberField("Поверхів", "", ParameterLimits.MinFloors, ParameterLimits.MaxFloors, 1, 0,
             _defaults.Floors, isEditable: false);
@@ -107,6 +115,43 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
         new(BuildingUse.Residential, "Житло"),
         new(BuildingUse.Mixed, "Змішане"),
     ];
+
+    public IReadOnlyList<ToneOption> ToneOptions { get; } =
+    [
+        new(FacadeTone.Light, "Світлий"),
+        new(FacadeTone.Brick, "Цегла"),
+        new(FacadeTone.Graphite, "Графіт"),
+    ];
+
+    public FacadeTone Tone
+    {
+        get => _tone;
+        set
+        {
+            if (Set(ref _tone, value))
+                OnLookChanged();
+        }
+    }
+
+    public bool HasDetails
+    {
+        get => _hasDetails;
+        set
+        {
+            if (Set(ref _hasDetails, value))
+                OnLookChanged();
+        }
+    }
+
+    public bool HasSite
+    {
+        get => _hasSite;
+        set
+        {
+            if (Set(ref _hasSite, value))
+                OnLookChanged();
+        }
+    }
 
     public FacadeStyle Facade
     {
@@ -268,6 +313,9 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
         Facade = _facade,
         WindowStep = WindowStep.Value,
         Use = _use,
+        Tone = _tone,
+        Details = _hasDetails,
+        Site = _hasSite,
     };
 
     private IEnumerable<NumberField> Fields =>
@@ -294,6 +342,13 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
             _selectedPreset = null;
             Raise(nameof(SelectedPreset));
         }
+        Revalidate();
+        ScheduleLiveBuild();
+    }
+
+    /// <summary>The look is not a part of a preset or a variant, so the chosen one stays chosen.</summary>
+    private void OnLookChanged()
+    {
         Revalidate();
         ScheduleLiveBuild();
     }
@@ -340,11 +395,12 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
             return;
 
         // Cutting windows takes most of the build time, so moving a slider shows a draft with plain walls.
-        // A change of the facade itself is always built in full.
+        // A change of the facade or its look is always built in full.
         var p = Parameters;
         if (p == _lastInput)
             return;
-        var sameFacade = _lastInput is { } last && last.Facade == p.Facade && last.WindowStep == p.WindowStep;
+        var sameFacade = _lastInput is { } last && last.Facade == p.Facade && last.WindowStep == p.WindowStep
+                         && last.Tone == p.Tone && last.Details == p.Details && last.Site == p.Site;
         Build(draft: sameFacade && p.Facade != FacadeStyle.Solid);
     }
 

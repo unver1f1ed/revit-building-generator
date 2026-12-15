@@ -12,15 +12,17 @@ internal sealed class WallRecord(ElementId id)
     public List<ElementId> Panels { get; } = [];
 }
 
-internal sealed record FacadeResult(int Count, List<List<WallRecord>> Walls);
+/// <param name="Sizes">Real sizes of the wall and window types, for the details around them.</param>
+internal sealed record FacadeResult(int Count, List<List<WallRecord>> Walls, DetailSizes Sizes);
 
 /// <summary>Walls of all floors with their glass type, windows and doors.</summary>
 internal static class FacadeBuilder
 {
     internal const string GlassTypeName = "GEN Скло";
+    private const string WallTypeName = "GEN Стіна";
+    private const string GroundWallTypeName = "GEN Стіна першого поверху";
 
-    /// <summary>Vertical grid lines of the glass type, meters.</summary>
-    private const double GlassSpacing = 1.5;
+    internal static readonly string[] OwnTypeNames = [GlassTypeName, WallTypeName, GroundWallTypeName];
 
     private const double WindowWidthTarget = 1.35;
     private const double DoorWidthTarget = 1.0;
@@ -48,9 +50,12 @@ internal static class FacadeBuilder
     private sealed record OpeningRequest(Wall Wall, WallSegment Segment, WallOpening Opening, Level Level);
 
     public static FacadeResult Build(Document doc, BuildingParameters p, BuildingLayout layout,
-        IReadOnlyList<Level> levels, WallType solidType, List<string> warnings)
+        IReadOnlyList<Level> levels, WallType template, IReadOnlyDictionary<DetailMaterial, ElementId> materials,
+        List<string> warnings)
     {
         var watch = BuildTrace.Start();
+        var solidType = EnsureWallType(doc, template, WallTypeName, materials[DetailMaterial.Wall]);
+        var groundType = EnsureWallType(doc, template, GroundWallTypeName, materials[DetailMaterial.Plinth]);
         var floors = layout.Floors;
         var needGlass = floors.Any(f => f.Walls.Any(w => w.Fill == WallFill.Glass));
         WallType? glassType = null;
@@ -78,7 +83,7 @@ internal static class FacadeBuilder
             foreach (var segment in floor.Walls)
             {
                 var glass = segment.Fill == WallFill.Glass && glassType is not null;
-                var wall = CreateWall(doc, segment, glass ? glassType! : solidType, levels[i],
+                var wall = CreateWall(doc, segment, glass ? glassType! : i == 0 ? groundType : solidType, levels[i],
                     RevitBuilder.Feet(floor.Height));
                 var record = new WallRecord(wall.Id);
                 records.Add(record);
@@ -105,6 +110,11 @@ internal static class FacadeBuilder
             ? PickWindow(doc, p) : null;
         var doorSymbol = requests.Any(r => r.Opening.Kind == OpeningKind.Door)
             ? PickDoor(doc, p) : null;
+        var balconySymbol = requests.Any(r => r.Opening.Kind == OpeningKind.BalconyDoor)
+            ? PickBalconyDoor(doc, p) : null;
+        windowSymbol = OwnSymbol(windowSymbol, materials);
+        doorSymbol = OwnSymbol(doorSymbol, materials);
+        balconySymbol = OwnSymbol(balconySymbol, materials);
         var needWindows = requests.Any(r => r.Opening.Kind == OpeningKind.Window);
         var needDoors = requests.Any(r => r.Opening.Kind == OpeningKind.Door);
         if (needWindows && windowSymbol is null)
@@ -119,14 +129,12 @@ internal static class FacadeBuilder
         }
 
         // One regeneration is enough for activated symbols, curtain grids and hosting.
-        if (windowSymbol is { IsActive: false })
+        foreach (var symbol in new[] { windowSymbol, doorSymbol, balconySymbol })
         {
-            windowSymbol.Activate();
-        }
-
-        if (doorSymbol is { IsActive: false })
-        {
-            doorSymbol.Activate();
+            if (symbol is { IsActive: false })
+            {
+                symbol.Activate();
+            }
         }
 
         if (glassWalls.Count > 0 || requests.Count > 0)
@@ -142,13 +150,130 @@ internal static class FacadeBuilder
 
         CollectPanels(glassWalls, warnings);
 
-        if (windowSymbol is not null || doorSymbol is not null)
+        var sill = SillHeight(p, windowSymbol);
+        if (windowSymbol is not null || doorSymbol is not null || balconySymbol is not null)
         {
-            count += CreateOpenings(doc, p, requests, windowSymbol, doorSymbol, warnings);
+            count += CreateOpenings(doc, requests, windowSymbol, doorSymbol, balconySymbol, sill, warnings);
             BuildTrace.Phase("openings", watch);
         }
 
-        return new FacadeResult(count, walls);
+        return new FacadeResult(count, walls, Sizes(solidType, windowSymbol, sill));
+    }
+
+    /// <summary>
+    /// Copy of a window or door type with own glass and dark frames, when the family has material parameters.
+    /// Template glass is almost white in a shaded view.
+    /// </summary>
+    private static FamilySymbol? OwnSymbol(FamilySymbol? source, IReadOnlyDictionary<DetailMaterial, ElementId> materials)
+    {
+        if (source is null)
+        {
+            return null;
+        }
+
+        var name = Materials.Prefix + source.Name;
+        var own = source.Family.GetFamilySymbolIds()
+            .Select(id => source.Document.GetElement(id))
+            .OfType<FamilySymbol>()
+            .FirstOrDefault(s => s.Name == name);
+        if (own is not null)
+        {
+            return own;
+        }
+
+        own = (FamilySymbol)source.Duplicate(name);
+        foreach (Parameter parameter in own.Parameters)
+        {
+            if (parameter.IsReadOnly || parameter.StorageType != StorageType.ElementId
+                || parameter.Definition.GetDataType() != SpecTypeId.Reference.Material)
+            {
+                continue;
+            }
+
+            var glass = new[] { "Glass", "Glazing", "Pane ", "Скл" }
+                .Any(part => parameter.Definition.Name.Contains(part, StringComparison.OrdinalIgnoreCase))
+                && !parameter.Definition.Name.Contains("Stop", StringComparison.OrdinalIgnoreCase);
+            BuildTrace.Note($"{own.FamilyName}: {parameter.Definition.Name} = {(glass ? "glass" : "frame")}");
+            parameter.Set(materials[glass ? DetailMaterial.Glazing : DetailMaterial.Metal]);
+        }
+
+        return own;
+    }
+
+    internal static bool HasOwnSymbols(Document doc) =>
+        new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol))
+            .Any(s => s.Name.StartsWith(Materials.Prefix, StringComparison.Ordinal));
+
+    /// <summary>Own window and door types without instances. A type that the user placed somewhere stays.</summary>
+    internal static IEnumerable<ElementId> UnusedOwnSymbols(Document doc)
+    {
+        foreach (var category in new[] { BuiltInCategory.OST_Windows, BuiltInCategory.OST_Doors })
+        {
+            var used = new FilteredElementCollector(doc).OfCategory(category).OfClass(typeof(FamilyInstance))
+                .Select(i => i.GetTypeId())
+                .ToHashSet();
+            foreach (var symbol in new FilteredElementCollector(doc).OfCategory(category).OfClass(typeof(FamilySymbol)))
+            {
+                if (symbol.Name.StartsWith(Materials.Prefix, StringComparison.Ordinal) && !used.Contains(symbol.Id))
+                {
+                    yield return symbol.Id;
+                }
+            }
+        }
+    }
+
+    private static DetailSizes Sizes(WallType wallType, FamilySymbol? window, double sill)
+    {
+        var nominal = new DetailSizes();
+        double width = 0, height = 0;
+        if (window is not null)
+        {
+            width = SizeMeters(window, WidthParameters);
+            height = SizeMeters(window, HeightParameters);
+        }
+
+        return new DetailSizes(
+            UnitUtils.ConvertFromInternalUnits(wallType.Width, UnitTypeId.Meters) / 2,
+            width > 0 ? width : nominal.WindowWidth,
+            height > 0 ? height : nominal.WindowHeight,
+            sill);
+    }
+
+    private static double SillHeight(BuildingParameters p, FamilySymbol? window)
+    {
+        var height = window is null ? 0 : SizeMeters(window, HeightParameters);
+        return height > 0
+            ? Math.Clamp(WindowSill, 0.1, Math.Max(0.1, p.FloorHeight - 0.2 - height))
+            : WindowSill;
+    }
+
+    /// <summary>Copy of a project wall type in the own material. The type of the user is not changed.</summary>
+    private static WallType EnsureWallType(Document doc, WallType template, string name, ElementId material)
+    {
+        var type = new FilteredElementCollector(doc).OfClass(typeof(WallType)).Cast<WallType>()
+                       .FirstOrDefault(t => t.Name == name)
+                   ?? (WallType)template.Duplicate(name);
+        if (type.GetCompoundStructure() is not { } structure)
+        {
+            return type;
+        }
+
+        var changed = false;
+        for (var i = 0; i < structure.LayerCount; i++)
+        {
+            if (structure.GetMaterialId(i) != material)
+            {
+                structure.SetMaterialId(i, material);
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            type.SetCompoundStructure(structure);
+        }
+
+        return type;
     }
 
     private static Wall CreateWall(Document doc, WallSegment segment, WallType type, Level level, double height)
@@ -220,9 +345,10 @@ internal static class FacadeBuilder
         }
 
         // One panel per floor height: vertical lines only and no mullions. Mullions multiply the build time.
-        SetInteger(glass, BuiltInParameter.SPACING_LAYOUT_VERT, 1);
-        SetDouble(glass, BuiltInParameter.SPACING_LENGTH_VERT, RevitBuilder.Feet(GlassSpacing));
-        SetInteger(glass, BuiltInParameter.SPACING_LAYOUT_HORIZ, 0);
+        // Maximum spacing makes the panels of a wall equal, the detail fins rely on that.
+        SetInteger(glass, BuiltInParameter.SPACING_LAYOUT_VERT, (int)SpacingRuleLayout.MaximumSpacing);
+        SetDouble(glass, BuiltInParameter.SPACING_LENGTH_VERT, RevitBuilder.Feet(BuildingDetails.GlassPanel));
+        SetInteger(glass, BuiltInParameter.SPACING_LAYOUT_HORIZ, (int)SpacingRuleLayout.None);
         foreach (var mullion in MullionParameters)
         {
             SetElement(glass, mullion, ElementId.InvalidElementId);
@@ -323,6 +449,19 @@ internal static class FacadeBuilder
             return IsNamed(symbol, "Exterior", "Entrance", "Entry", "External") ? score - 1 : score;
         });
 
+    /// <summary>A glass door if the project has one that fits between the windows, otherwise the usual one.</summary>
+    private static FamilySymbol? PickBalconyDoor(Document doc, BuildingParameters p) =>
+        Pick(doc, BuiltInCategory.OST_Doors, (symbol, width, height) =>
+        {
+            var score = width > 0 ? Math.Abs(width - DoorWidthTarget) : 5;
+            if (width > p.WindowStep - 1 || height > p.FloorHeight - 0.1)
+            {
+                score += 5;
+            }
+
+            return IsNamed(symbol, "Glass", "Sliding", "Patio", "French") ? score - 2 : score;
+        });
+
     /// <summary>Lowest score wins. Size is read from the type, meters, 0 when unknown.</summary>
     private static FamilySymbol? Pick(Document doc, BuiltInCategory category, Func<FamilySymbol, double, double, double> score)
     {
@@ -331,6 +470,11 @@ internal static class FacadeBuilder
         foreach (var element in new FilteredElementCollector(doc).OfCategory(category).OfClass(typeof(FamilySymbol)))
         {
             var symbol = (FamilySymbol)element;
+            if (symbol.Name.StartsWith(Materials.Prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
             var value = score(symbol, SizeMeters(symbol, WidthParameters), SizeMeters(symbol, HeightParameters));
             if (value < bestScore)
             {
@@ -359,20 +503,20 @@ internal static class FacadeBuilder
         return 0;
     }
 
-    private static int CreateOpenings(Document doc, BuildingParameters p, List<OpeningRequest> requests,
-        FamilySymbol? windowSymbol, FamilySymbol? doorSymbol, List<string> warnings)
+    private static int CreateOpenings(Document doc, List<OpeningRequest> requests, FamilySymbol? windowSymbol,
+        FamilySymbol? doorSymbol, FamilySymbol? balconySymbol, double sill, List<string> warnings)
     {
-        var windowHeight = windowSymbol is null ? 0 : SizeMeters(windowSymbol, HeightParameters);
-        var sill = windowHeight > 0
-            ? Math.Clamp(WindowSill, 0.1, Math.Max(0.1, p.FloorHeight - 0.2 - windowHeight))
-            : WindowSill;
-
         var items = new List<(XYZ Location, FamilySymbol Symbol, OpeningRequest Request)>(requests.Count);
         var outward = new Dictionary<ElementId, XYZ>();
         foreach (var request in requests)
         {
             var window = request.Opening.Kind == OpeningKind.Window;
-            var symbol = window ? windowSymbol : doorSymbol;
+            var symbol = request.Opening.Kind switch
+            {
+                OpeningKind.Window => windowSymbol,
+                OpeningKind.Door => doorSymbol,
+                _ => balconySymbol,
+            };
             if (symbol is null)
             {
                 continue;
