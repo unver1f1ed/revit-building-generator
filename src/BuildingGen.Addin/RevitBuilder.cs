@@ -92,7 +92,35 @@ internal static class RevitBuilder
                 ?? throw new BuildFailure("У проєкті немає типу 3D-виду.");
             var view = View3D.CreateIsometric(doc, viewType.Id);
             view.Name = name;
+            StyleView(view);
             return view.Id;
+        }
+    }
+
+    /// <summary>Demo look for a new view. Each setting is skipped if a view template controls it.</summary>
+    private static void StyleView(View3D view)
+    {
+        Try(() => view.DisplayStyle = DisplayStyle.ShadingWithEdges);
+        Try(() => view.DetailLevel = ViewDetailLevel.Medium);
+        Try(() =>
+        {
+            var levels = new ElementId(BuiltInCategory.OST_Levels);
+            if (view.CanCategoryBeHidden(levels))
+            {
+                view.SetCategoryHidden(levels, true);
+            }
+        });
+
+        static void Try(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception)
+            {
+                // Cosmetic only: a view template may forbid the change.
+            }
         }
     }
 
