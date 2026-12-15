@@ -7,7 +7,7 @@
 ## Вимоги
 
 - Revit 2025, 2026 або 2027. Revit LT не підходить, бо в ньому немає API.
-- .NET SDK, що відповідає версії Revit: Revit 2025 працює на .NET 8, Revit 2026 і 2027 на .NET 10. Revit 2026 з оновленням 26.5 вже потребує .NET 10.
+- .NET 10 SDK. Revit 2026 з оновленням 26.5 і Revit 2027 працюють на .NET 10. Цільовий .NET визначається автоматично за встановленим Revit.
 - Windows.
 
 ## Версія Revit
@@ -18,7 +18,7 @@
 <RevitVersion Condition="'$(RevitVersion)' == ''">2026</RevitVersion>
 ```
 
-Змінюй це значення (2025, 2026 або 2027). Цільовий .NET і шлях до Revit (`RevitInstallDir`, за замовчуванням `C:\Program Files\Autodesk\Revit <версія>`) обчислюються з нього. Якщо Revit стоїть в іншій папці, задай `RevitInstallDir` у тому ж файлі або в командному рядку: `-p:RevitInstallDir="D:\Autodesk\Revit 2026"`.
+Змінюй лише це значення (2025, 2026 або 2027). Шлях до Revit (`RevitInstallDir`, за замовчуванням `C:\Program Files\Autodesk\Revit <версія>`) обчислюється з нього, а цільовий .NET береться з `RevitAPI.runtimeconfig.json` у папці встановленого Revit. Якщо Revit стоїть в іншій папці, задай `RevitInstallDir` у тому ж файлі або в командному рядку: `-p:RevitInstallDir="D:\Autodesk\Revit 2026"`.
 
 ## Збірка і тести
 
