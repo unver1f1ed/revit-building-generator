@@ -49,6 +49,18 @@ internal sealed class GenerateHandler : IExternalEventHandler, IBuildingService
 
         watch.Stop();
         Publish(result with { ElapsedMs = watch.ElapsedMilliseconds });
+
+        // A request that arrived while this one ran must not be lost, even if Raise was coalesced.
+        bool again;
+        lock (_lock)
+        {
+            again = _pending is not null;
+        }
+
+        if (again)
+        {
+            _event?.Raise();
+        }
     }
 
     private void Enqueue(Request request)
