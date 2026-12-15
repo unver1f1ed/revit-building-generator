@@ -214,7 +214,7 @@ public static class LayoutCalculator
         return name;
     }
 
-    private static PlanPoint[] BuildOutline(BuildingParameters p)
+    internal static PlanPoint[] BuildOutline(BuildingParameters p)
     {
         double w = p.Width, l = p.Length, t = p.WingWidth;
         return p.Shape switch

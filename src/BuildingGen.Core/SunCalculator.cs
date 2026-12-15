@@ -40,9 +40,10 @@ public static class SunCalculator
     }
 
     /// <summary>Like <see cref="Calculate(BuildingLayout, double, DateOnly)"/>, optionally only for one floor (others stay 0).</summary>
-    internal static SunResult Calculate(BuildingLayout layout, double latitude, DateOnly date, int onlyFloor)
+    internal static SunResult Calculate(BuildingLayout layout, double latitude, DateOnly date, int onlyFloor,
+        double stepHours = StepHours, int points = PointsPerWall)
     {
-        var samples = SunSamples(latitude, date);
+        var samples = SunSamples(latitude, date, stepHours);
         var walls = Flatten(layout);
 
         var hours = new double[layout.Floors.Count][];
@@ -55,7 +56,7 @@ public static class SunCalculator
             if (onlyFloor >= 0 && target.Floor != onlyFloor)
                 continue;
 
-            var h = WallHours(target, walls, samples);
+            var h = WallHours(target, walls, samples, stepHours, points);
             hours[target.Floor][target.Index] = h;
             var wallArea = target.Length * (target.Top - target.Bottom);
             area += wallArea;
@@ -97,14 +98,14 @@ public static class SunCalculator
     }
 
     /// <summary>Sun directions for every 10 minute step while the sun is above the horizon.</summary>
-    private static List<Sample> SunSamples(double latitude, DateOnly date)
+    private static List<Sample> SunSamples(double latitude, DateOnly date, double stepHours)
     {
         var declination = 23.45 * Math.Sin(2 * Math.PI * (284 + date.DayOfYear) / 365) * Math.PI / 180;
         var phi = latitude * Math.PI / 180;
         var result = new List<Sample>();
-        for (var k = 0; k < 24 / StepHours; k++)
+        for (var k = 0; k < Math.Round(24 / stepHours); k++)
         {
-            var solarTime = (k + 0.5) * StepHours;
+            var solarTime = (k + 0.5) * stepHours;
             var hourAngle = (solarTime - 12) * 15 * Math.PI / 180;
             var east = -Math.Cos(declination) * Math.Sin(hourAngle);
             var north = Math.Sin(declination) * Math.Cos(phi) - Math.Cos(declination) * Math.Sin(phi) * Math.Cos(hourAngle);
@@ -142,7 +143,7 @@ public static class SunCalculator
         return walls;
     }
 
-    private static double WallHours(Wall target, List<Wall> walls, List<Sample> samples)
+    private static double WallHours(Wall target, List<Wall> walls, List<Sample> samples, double stepHours, int points)
     {
         var z0 = (target.Bottom + target.Top) / 2;
         var candidates = Candidates(target, walls, z0);
@@ -154,17 +155,17 @@ public static class SunCalculator
                 continue;
 
             var free = 0;
-            for (var k = 0; k < PointsPerWall; k++)
+            for (var k = 0; k < points; k++)
             {
-                var t = (k + 0.5) / PointsPerWall;
+                var t = (k + 0.5) / points;
                 var px = target.X1 + target.Ex * t;
                 var py = target.Y1 + target.Ey * t;
                 if (!Blocked(candidates, px, py, z0, sample))
                     free++;
             }
-            lit += (double)free / PointsPerWall;
+            lit += (double)free / points;
         }
-        return lit * StepHours;
+        return lit * stepHours;
     }
 
     /// <summary>

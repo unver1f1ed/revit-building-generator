@@ -20,8 +20,219 @@ public sealed record Variant(
 /// <param name="Note">Text for the user in Ukrainian when the target cannot be met, otherwise null.</param>
 public sealed record VariantSearchResult(IReadOnlyList<Variant> Variants, string? Note);
 
+/// <remarks>
+/// Search is a plain enumeration. Areas, plot coverage and facade ratio are exact closed formulas for a
+/// straight building. Sun hours are approximate: they come from one representative floor (the middle one)
+/// on March 22, which is slightly too sunny for the lowest floors of a tall U or L shaped building, and the
+/// day is sampled every 30 minutes at 3 points per wall instead of every 10 minutes at 5 points.
+/// </remarks>
 public static class VariantFinder
 {
+    private const double Bay = 6;
+    private const double FloorHeight = 3;
+    private const double AreaTolerance = 0.05;
+
+    /// <summary>Scores this close (relative) count as equal, so a different shape may win.</summary>
+    private const double CloseScores = 0.05;
+
+    private static readonly double[] Wings = [12, 18];
+    private static readonly DateOnly Equinox = new(2026, 3, 22);
+
+    private sealed record Plan(FootprintShape Shape, double Width, double Length, double Wing, double Area, double Perimeter);
+
+    private sealed record Candidate(Plan Plan, int Floors, double Total, double Deviation)
+    {
+        public double Coverage { get; init; }
+        public double FacadeRatio { get; init; }
+        public double SunHours { get; set; }
+    }
+
     /// <summary>Up to three different buildings that fit the plot and match the area.</summary>
-    public static VariantSearchResult Find(VariantRequest request) => throw new NotImplementedException();
+    public static VariantSearchResult Find(VariantRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var problem = CheckInput(request);
+        if (problem is not null)
+            return new VariantSearchResult([], problem);
+
+        var maxFloors = Math.Min(request.MaxFloors, ParameterLimits.MaxFloors);
+        var plans = EnumeratePlans(request).ToList();
+        if (plans.Count == 0)
+            return new VariantSearchResult([],
+                $"На ділянці {Fmt(request.SiteWidth)} на {Fmt(request.SiteLength)} м не поміщається жодна будівля із кроком {Fmt(Bay)} м.");
+
+        var siteArea = request.SiteWidth * request.SiteLength;
+        var all = new List<Candidate>();
+        foreach (var plan in plans)
+            for (var floors = 1; floors <= maxFloors; floors++)
+            {
+                var total = plan.Area * floors;
+                all.Add(new Candidate(plan, floors, total, Math.Abs(total - request.TargetArea) / request.TargetArea)
+                {
+                    Coverage = plan.Area / siteArea,
+                    FacadeRatio = plan.Perimeter * FloorHeight / plan.Area,
+                });
+            }
+
+        var near = all.Where(c => c.Deviation <= AreaTolerance + 1e-9).ToList();
+        if (near.Count == 0)
+            return Closest(request, all);
+
+        foreach (var candidate in near)
+            candidate.SunHours = SunHours(candidate, request.Latitude);
+
+        var picks = new List<Candidate>();
+        var variants = new List<Variant>();
+        foreach (var (title, score) in Criteria)
+        {
+            var pick = Pick(near, picks, score);
+            if (pick is null)
+                continue;
+            picks.Add(pick);
+            variants.Add(ToVariant(title, pick));
+        }
+        return new VariantSearchResult(variants, null);
+    }
+
+    private static readonly (string Title, Func<Candidate, double> Score)[] Criteria =
+    [
+        ("Найкомпактніший", c => c.FacadeRatio),
+        ("Найсвітліший", c => -c.SunHours),
+        ("Найбільше двору", c => c.Coverage),
+    ];
+
+    /// <summary>Best candidate by score (lower is better) that differs from the picks, preferring a new shape on near ties.</summary>
+    private static Candidate? Pick(List<Candidate> pool, List<Candidate> picks, Func<Candidate, double> score)
+    {
+        var eligible = pool.Where(c => picks.All(p => ClearlyDifferent(p.Plan, c.Plan))).ToList();
+        if (eligible.Count == 0)
+            return null;
+
+        var best = eligible.MinBy(score)!;
+        var bestScore = score(best);
+        var margin = Math.Abs(bestScore) * CloseScores;
+        var usedShapes = picks.Select(p => p.Plan.Shape).ToHashSet();
+        if (!usedShapes.Contains(best.Plan.Shape))
+            return best;
+
+        var other = eligible
+            .Where(c => !usedShapes.Contains(c.Plan.Shape) && score(c) <= bestScore + margin)
+            .MinBy(score);
+        return other ?? best;
+    }
+
+    /// <summary>Different shape, a different wing, or a footprint that differs by at least two bays.</summary>
+    private static bool ClearlyDifferent(Plan a, Plan b) =>
+        a.Shape != b.Shape
+        || a.Wing != b.Wing
+        || Math.Abs(a.Width - b.Width) + Math.Abs(a.Length - b.Length) >= 2 * Bay - 1e-9;
+
+    private static VariantSearchResult Closest(VariantRequest request, List<Candidate> all)
+    {
+        var picks = new List<Candidate>();
+        foreach (var candidate in all.OrderBy(c => c.Deviation))
+        {
+            if (picks.All(p => ClearlyDifferent(p.Plan, candidate.Plan)))
+                picks.Add(candidate);
+            if (picks.Count == 3)
+                break;
+        }
+
+        foreach (var pick in picks)
+            pick.SunHours = SunHours(pick, request.Latitude);
+
+        string[] titles = ["Найближчий за площею", "Другий за площею", "Третій за площею"];
+        var variants = picks.Select((c, i) => ToVariant(titles[i], c)).ToList();
+        var first = picks[0];
+        var note = $"Площа {Fmt(request.TargetArea)} м² на ділянці {Fmt(request.SiteWidth)} на {Fmt(request.SiteLength)} м " +
+                   $"не виходить із відхиленням до {AreaTolerance * 100:0} %. " +
+                   $"Найближчий варіант має {Fmt(first.Total)} м² ({first.Deviation * 100:0.#} % від бажаної). " +
+                   "Збільш ділянку чи кількість поверхів або зміни площу.";
+        return new VariantSearchResult(variants, note);
+    }
+
+    private static Variant ToVariant(string title, Candidate c) =>
+        new(title, ToParameters(c), c.Total, c.Coverage, c.FacadeRatio, c.SunHours);
+
+    private static BuildingParameters ToParameters(Candidate c) => new()
+    {
+        Floors = c.Floors,
+        FloorHeight = FloorHeight,
+        Shape = c.Plan.Shape,
+        Width = c.Plan.Width,
+        Length = c.Plan.Length,
+        WingWidth = c.Plan.Shape == FootprintShape.Rectangle ? new BuildingParameters().WingWidth : c.Plan.Wing,
+        GridStepX = Bay,
+        GridStepY = Bay,
+        Facade = FacadeStyle.Windows,
+        Use = BuildingUse.Office,
+    };
+
+    private static double SunHours(Candidate c, double latitude)
+    {
+        // Only the middle floor and the floors above it can matter: rays climb. Walls are plain, windows do not shade.
+        var outline = LayoutCalculator.BuildOutline(ToParameters(c));
+        var walls = outline
+            .Select((start, i) => new WallSegment(start, outline[(i + 1) % outline.Length], WallFill.Solid, []))
+            .ToList();
+        var floors = Enumerable.Range(0, c.Floors - c.Floors / 2)
+            .Select(i => new FloorPlan(i * FloorHeight, FloorHeight, outline, walls, [], c.Plan.Area, FloorUse.Office))
+            .ToList();
+        var layout = new BuildingLayout(outline, [], [], [], c.Plan.Area, c.Plan.Area * floors.Count) { Floors = floors };
+        return SunCalculator.Calculate(layout, latitude, Equinox, 0, QuickStepHours, QuickPoints).AverageHours;
+    }
+
+    private const double QuickStepHours = 0.5;
+    private const int QuickPoints = 3;
+
+    private static IEnumerable<Plan> EnumeratePlans(VariantRequest request)
+    {
+        for (var width = 2 * Bay; width <= request.SiteWidth + 1e-9 && width <= ParameterLimits.MaxSize; width += Bay)
+        for (var length = 2 * Bay; length <= request.SiteLength + 1e-9 && length <= ParameterLimits.MaxSize; length += Bay)
+        {
+            yield return Make(FootprintShape.Rectangle, width, length, 0);
+            foreach (var wing in Wings)
+            {
+                foreach (var shape in new[] { FootprintShape.L, FootprintShape.U })
+                {
+                    var probe = new BuildingParameters
+                    {
+                        Shape = shape, Width = width, Length = length, WingWidth = wing, GridStepX = Bay, GridStepY = Bay
+                    };
+                    if (ParameterValidator.Validate(probe).Count == 0)
+                        yield return Make(shape, width, length, wing);
+                }
+            }
+        }
+    }
+
+    private static Plan Make(FootprintShape shape, double width, double length, double wing)
+    {
+        // Same formulas as LayoutCalculator, they are covered by tests against the real outline.
+        return shape switch
+        {
+            FootprintShape.Rectangle => new Plan(shape, width, length, wing, width * length, 2 * (width + length)),
+            FootprintShape.L => new Plan(shape, width, length, wing,
+                width * wing + (length - wing) * wing, 2 * (width + length)),
+            _ => new Plan(shape, width, length, wing,
+                width * length - (width - 2 * wing) * (length - wing), 2 * (width + length) + 2 * (length - wing)),
+        };
+    }
+
+    private static string? CheckInput(VariantRequest r)
+    {
+        if (!double.IsFinite(r.TargetArea) || r.TargetArea <= 0)
+            return "Бажана площа: введіть додатне число.";
+        if (!double.IsFinite(r.SiteWidth) || !double.IsFinite(r.SiteLength) || r.SiteWidth <= 0 || r.SiteLength <= 0)
+            return "Розміри ділянки: введіть додатні числа.";
+        if (r.SiteWidth < ParameterLimits.MinSize || r.SiteLength < ParameterLimits.MinSize)
+            return $"Ділянка замала: сторони щонайменше {Fmt(ParameterLimits.MinSize)} м.";
+        if (r.MaxFloors < ParameterLimits.MinFloors)
+            return "Кількість поверхів: щонайменше 1.";
+        if (!double.IsFinite(r.Latitude) || Math.Abs(r.Latitude) > 90)
+            return "Широта: від -90 до 90 градусів.";
+        return null;
+    }
+
+    private static string Fmt(double value) => ParameterValidator.Fmt(value);
 }
