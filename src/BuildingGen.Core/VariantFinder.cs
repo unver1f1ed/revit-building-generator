@@ -5,7 +5,7 @@ namespace BuildingGen.Core;
 /// <param name="SiteLength">Plot size along Y, meters.</param>
 public sealed record VariantRequest(double TargetArea, double SiteWidth, double SiteLength, int MaxFloors, double Latitude);
 
-/// <param name="Title">Why this one was picked, in Ukrainian: "Найкомпактніший", "Найсвітліший", "Найбільше двору".</param>
+/// <param name="Title">Why this one was picked, in Ukrainian: "Найкомпактніший", "Найсвітліший", "Найбільше двору" or "Найсвітліша T-подібна".</param>
 /// <param name="Coverage">Ground floor area divided by plot area, 0..1.</param>
 /// <param name="EnvelopeRatio">Facade, roof and ground slab area divided by total floor area. Lower is cheaper to build and heat.</param>
 /// <param name="DaylitShare">Share of the floor area within 6 m of the facade, 0..1: the part that daylight can reach.</param>
@@ -23,7 +23,7 @@ public sealed record Variant(
 public sealed record VariantSearchResult(IReadOnlyList<Variant> Variants, string? Note);
 
 /// <remarks>
-/// Search is a plain enumeration. Areas, plot coverage, envelope ratio and daylit share are exact closed formulas for a
+/// Search is a plain enumeration. Areas, plot coverage, envelope ratio and daylit share are exact for a
 /// straight building. Sun hours are approximate: they come from one representative floor (the middle one)
 /// on March 22, which is slightly too sunny for the lowest floors of a tall U or L shaped building, and the
 /// day is sampled every 30 minutes at 3 points per wall instead of every 10 minutes at 5 points.
@@ -40,6 +40,9 @@ public static class VariantFinder
     /// <summary>Scores this close (relative) count as equal, so a different shape may win.</summary>
     private const double CloseScores = 0.05;
 
+    /// <summary>A smaller hexagon or round plan has too little usable space, meters.</summary>
+    private const double MinSolidSize = 18;
+
     private static readonly double[] Wings = [12, 18];
     private static readonly DateOnly Equinox = new(2026, 3, 22);
 
@@ -55,7 +58,9 @@ public static class VariantFinder
         public double SunHours { get; set; }
     }
 
-    /// <summary>Up to three different buildings that fit the plot and match the area.</summary>
+    /// <summary>
+    /// Up to three best buildings that fit the plot and match the area, then the brightest one for every complex shape.
+    /// </summary>
     public static VariantSearchResult Find(VariantRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -86,8 +91,7 @@ public static class VariantFinder
         if (near.Count == 0)
             return Closest(request, all);
 
-        foreach (var candidate in near)
-            candidate.SunHours = SunHours(candidate, request.Latitude);
+        Parallel.ForEach(near, candidate => candidate.SunHours = SunHours(candidate, request.Latitude));
 
         var picks = new List<Candidate>();
         var variants = new List<Variant>();
@@ -99,14 +103,35 @@ public static class VariantFinder
             picks.Add(pick);
             variants.Add(ToVariant(title, pick));
         }
+
+        // Simple plans win every criterion above, so each complex shape also shows its own best plan.
+        foreach (var (title, shape) in ComplexShapes)
+        {
+            if (picks.Any(p => p.Plan.Shape == shape))
+                continue;
+            var best = near.Where(c => c.Plan.Shape == shape).MinBy(Daylight);
+            if (best is not null)
+                variants.Add(ToVariant(title, best));
+        }
         return new VariantSearchResult(variants, null);
     }
+
+    /// <summary>Lower is better, like every score here.</summary>
+    private static double Daylight(Candidate c) => -c.Plan.DaylitShare * c.SunHours;
 
     private static readonly (string Title, Func<Candidate, double> Score)[] Criteria =
     [
         ("Найкомпактніший", c => c.EnvelopeRatio),
-        ("Найсвітліший", c => -c.Plan.DaylitShare * c.SunHours),
+        ("Найсвітліший", Daylight),
         ("Найбільше двору", c => c.Coverage),
+    ];
+
+    private static readonly (string Title, FootprintShape Shape)[] ComplexShapes =
+    [
+        ("Найсвітліша T-подібна", FootprintShape.T),
+        ("Найсвітліша H-подібна", FootprintShape.H),
+        ("Найсвітліший хрест", FootprintShape.Cross),
+        ("Найсвітліша Z-подібна", FootprintShape.Z),
     ];
 
     /// <summary>Best candidate by score (lower is better) that differs from the picks, preferring a new shape on near ties.</summary>
@@ -169,7 +194,7 @@ public static class VariantFinder
         Shape = c.Plan.Shape,
         Width = c.Plan.Width,
         Length = c.Plan.Length,
-        WingWidth = c.Plan.Shape == FootprintShape.Rectangle ? new BuildingParameters().WingWidth : c.Plan.Wing,
+        WingWidth = Footprint.HasWings(c.Plan.Shape) ? c.Plan.Wing : new BuildingParameters().WingWidth,
         GridStepX = Bay,
         GridStepY = Bay,
         Facade = FacadeStyle.Windows,
@@ -198,16 +223,23 @@ public static class VariantFinder
         for (var width = 2 * Bay; width <= request.SiteWidth + 1e-9 && width <= ParameterLimits.MaxSize; width += Bay)
         for (var length = 2 * Bay; length <= request.SiteLength + 1e-9 && length <= ParameterLimits.MaxSize; length += Bay)
         {
-            yield return Make(FootprintShape.Rectangle, width, length, 0);
-            foreach (var wing in Wings)
+            foreach (var shape in Footprint.All)
             {
-                foreach (var shape in new[] { FootprintShape.L, FootprintShape.U })
+                if (!Footprint.HasWings(shape))
+                {
+                    if (shape == FootprintShape.Rectangle || Math.Min(width, length) >= MinSolidSize)
+                        yield return Make(shape, width, length, 0);
+                    continue;
+                }
+
+                foreach (var wing in Wings)
                 {
                     var probe = new BuildingParameters
                     {
                         Shape = shape, Width = width, Length = length, WingWidth = wing, GridStepX = Bay, GridStepY = Bay
                     };
-                    if (ParameterValidator.Validate(probe).Count == 0)
+                    // Wings shorter than one bay give no useful rooms.
+                    if (ParameterValidator.Validate(probe).Count == 0 && Edges(Footprint.Outline(probe)).Min() >= Bay - 1e-9)
                         yield return Make(shape, width, length, wing);
                 }
             }
@@ -216,25 +248,61 @@ public static class VariantFinder
 
     private static Plan Make(FootprintShape shape, double width, double length, double wing)
     {
-        var plan = Measure(shape, width, length, wing);
-        // The dark core is the same shape moved inwards by the daylight depth from every side.
-        const double inset = 2 * DaylightDepth;
-        var thinnest = shape == FootprintShape.Rectangle ? Math.Min(width, length) : wing;
-        var core = thinnest <= inset ? 0 : Measure(shape, width - inset, length - inset, wing - inset).Area;
-        return plan with { DaylitShare = 1 - core / plan.Area };
+        var parameters = new BuildingParameters { Shape = shape, Width = width, Length = length, WingWidth = wing };
+        var outline = Footprint.Outline(parameters);
+        var area = Footprint.Area(parameters);
+        return new Plan(shape, width, length, wing, area, Edges(outline).Sum())
+        {
+            DaylitShare = 1 - DarkCore(parameters, outline) / area,
+        };
     }
 
-    private static Plan Measure(FootprintShape shape, double width, double length, double wing)
-    {
-        // Same formulas as Footprint, they are covered by tests against the real outline.
-        return shape switch
+    private static IEnumerable<double> Edges(PlanPoint[] outline) =>
+        outline.Select((a, i) =>
         {
-            FootprintShape.Rectangle => new Plan(shape, width, length, wing, width * length, 2 * (width + length)),
-            FootprintShape.L => new Plan(shape, width, length, wing,
-                width * wing + (length - wing) * wing, 2 * (width + length)),
-            _ => new Plan(shape, width, length, wing,
-                width * length - (width - 2 * wing) * (length - wing), 2 * (width + length) + 2 * (length - wing)),
-        };
+            var b = outline[(i + 1) % outline.Length];
+            return Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y));
+        });
+
+    /// <summary>Area farther from the facade than the daylight depth.</summary>
+    private static double DarkCore(BuildingParameters p, PlanPoint[] outline)
+    {
+        const double inset = 2 * DaylightDepth;
+        if (p.Shape is FootprintShape.Hexagon or FootprintShape.Round)
+            return Footprint.PolygonArea(MoveInwards(outline, DaylightDepth));
+
+        // For straight corners the core is the same shape moved inwards from every side.
+        var thinnest = Footprint.HasWings(p.Shape) ? p.WingWidth : Math.Min(p.Width, p.Length);
+        return thinnest <= inset
+            ? 0
+            : Footprint.Area(p with { Width = p.Width - inset, Length = p.Length - inset, WingWidth = p.WingWidth - inset });
+    }
+
+    /// <summary>Cuts a strip of the given depth along every edge of a convex counter-clockwise outline.</summary>
+    private static PlanPoint[] MoveInwards(PlanPoint[] outline, double depth)
+    {
+        var rest = outline.ToList();
+        for (var i = 0; i < outline.Length && rest.Count > 0; i++)
+        {
+            var a = outline[i];
+            var b = outline[(i + 1) % outline.Length];
+            double dx = b.X - a.X, dy = b.Y - a.Y, edge = Math.Sqrt(dx * dx + dy * dy);
+            double Distance(PlanPoint q) => (dx * (q.Y - a.Y) - dy * (q.X - a.X)) / edge - depth;
+
+            var next = new List<PlanPoint>();
+            for (var k = 0; k < rest.Count; k++)
+            {
+                var from = rest[k];
+                var to = rest[(k + 1) % rest.Count];
+                double d1 = Distance(from), d2 = Distance(to);
+                if (d1 >= 0)
+                    next.Add(from);
+                if (d1 >= 0 != d2 >= 0)
+                    next.Add(new PlanPoint(from.X + (to.X - from.X) * d1 / (d1 - d2), from.Y + (to.Y - from.Y) * d1 / (d1 - d2)));
+            }
+            rest = next;
+        }
+        return [.. rest];
     }
 
     private static string? CheckInput(VariantRequest r)

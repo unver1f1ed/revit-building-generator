@@ -9,7 +9,8 @@ public class VariantTests(Xunit.Abstractions.ITestOutputHelper output)
     private static VariantRequest Request(double target = 6000, double w = 60, double l = 48, int floors = 12) =>
         new(target, w, l, floors, 50.45);
 
-    private static readonly string[] Titles = ["Найкомпактніший", "Найсвітліший", "Найбільше двору"];
+    private static readonly string[] Titles = ["Найкомпактніший", "Найсвітліший", "Найбільше двору",
+        "Найсвітліша T-подібна", "Найсвітліша H-подібна", "Найсвітліший хрест", "Найсвітліша Z-подібна"];
 
     private static VariantRequest[] Requests =>
     [
@@ -22,16 +23,18 @@ public class VariantTests(Xunit.Abstractions.ITestOutputHelper output)
         var p = a.Parameters;
         var q = b.Parameters;
         return p.Shape != q.Shape
-               || (p.Shape != FootprintShape.Rectangle && p.WingWidth != q.WingWidth)
+               || (Footprint.HasWings(p.Shape) && p.WingWidth != q.WingWidth)
                || Math.Abs(p.Width - q.Width) + Math.Abs(p.Length - q.Length) >= 12;
     }
 
     [Fact]
-    public void Gives_three_variants_with_the_expected_titles_for_a_roomy_plot()
+    public void Gives_all_variants_with_the_expected_titles_for_a_roomy_plot()
     {
-        foreach (var other in new[] { Request(10000, 50, 40, 12), Request(3000, 40, 30, 8) })
+        foreach (var other in Requests.Append(Request(10000, 50, 40, 12)).Append(Request(3000, 40, 30, 8)))
             foreach (var v in VariantFinder.Find(other).Variants)
-                output.WriteLine($"{other.TargetArea}: {v}");
+                output.WriteLine($"{other.TargetArea} on {other.SiteWidth}x{other.SiteLength}: {v.Title} {v.Parameters.Shape} " +
+                                 $"{v.Parameters.Width}x{v.Parameters.Length} floors {v.Parameters.Floors} cov {v.Coverage:0.00} " +
+                                 $"envelope {v.EnvelopeRatio:0.00} daylit {v.DaylitShare:0.00} sun {v.SunHours:0.0}");
         var result = VariantFinder.Find(Request());
 
         Assert.Null(result.Note);
@@ -70,9 +73,9 @@ public class VariantTests(Xunit.Abstractions.ITestOutputHelper output)
     [Fact]
     public void Variant_numbers_agree_with_the_real_layout()
     {
-        foreach (var variant in VariantFinder.Find(Request()).Variants)
+        foreach (var request in Requests)
+        foreach (var variant in VariantFinder.Find(request).Variants)
         {
-            var request = Request();
             var layout = LayoutCalculator.Calculate(variant.Parameters);
 
             Assert.Equal(layout.TotalArea, variant.TotalArea, 6);
@@ -84,10 +87,22 @@ public class VariantTests(Xunit.Abstractions.ITestOutputHelper output)
         }
     }
 
-    /// <summary>Share of grid points inside the outline that are within 6 m of a wall, measured along X or Y.</summary>
+    /// <summary>
+    /// Share of grid points inside the outline that are within 6 m of a wall. Straight corners: measured along X or Y,
+    /// slanted walls: the shortest distance.
+    /// </summary>
     private static double SampledDaylitShare(BuildingLayout layout)
     {
         var o = layout.Outline;
+        var slanted = o.Zip(o.Skip(1)).Any(e => Math.Abs(e.First.X - e.Second.X) > 1e-6 && Math.Abs(e.First.Y - e.Second.Y) > 1e-6);
+        double ToWall(double x, double y) => o.Select((a, i) =>
+        {
+            var b = o[(i + 1) % o.Count];
+            double dx = b.X - a.X, dy = b.Y - a.Y;
+            var k = Math.Clamp(((x - a.X) * dx + (y - a.Y) * dy) / (dx * dx + dy * dy), 0, 1);
+            return Math.Sqrt(Math.Pow(x - a.X - k * dx, 2) + Math.Pow(y - a.Y - k * dy, 2));
+        }).Min();
+
         bool Inside(double x, double y)
         {
             var inside = false;
@@ -105,7 +120,7 @@ public class VariantTests(Xunit.Abstractions.ITestOutputHelper output)
                 continue;
             total++;
             double[] shifts = [-6, 0, 6];
-            if (shifts.Any(dx => shifts.Any(dy => !Inside(x + dx, y + dy))))
+            if (slanted ? ToWall(x, y) <= 6 : shifts.Any(dx => shifts.Any(dy => !Inside(x + dx, y + dy))))
                 lit++;
         }
         return (double)lit / total;
@@ -163,10 +178,32 @@ public class VariantTests(Xunit.Abstractions.ITestOutputHelper output)
     }
 
     [Fact]
+    public void New_shapes_are_suggested()
+    {
+        var shapes = Requests.SelectMany(r => VariantFinder.Find(r).Variants).Select(v => v.Parameters.Shape).ToHashSet();
+
+        Assert.Equal(Footprint.All.Where(s => s != FootprintShape.U).Order(), shapes.Where(s => s != FootprintShape.U).Order());
+    }
+
+    [Fact]
+    public void Complex_shapes_come_after_the_main_variants_with_their_own_titles()
+    {
+        foreach (var request in Requests)
+        {
+            var variants = VariantFinder.Find(request).Variants;
+            var complex = variants.Where(v => v.Title.StartsWith("Найсвітліша ") || v.Title.StartsWith("Найсвітліший ")).ToList();
+
+            Assert.Equal(variants.TakeLast(complex.Count), complex);
+            Assert.Equal(complex.Count, complex.Select(v => v.Parameters.Shape).Distinct().Count());
+            Assert.All(complex, v => Assert.EndsWith(Footprint.Title(v.Parameters.Shape), v.Title, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    [Fact]
     public void Wings_are_twelve_or_eighteen_meters()
     {
         foreach (var request in Requests)
-            foreach (var v in VariantFinder.Find(request).Variants.Where(v => v.Parameters.Shape != FootprintShape.Rectangle))
+            foreach (var v in VariantFinder.Find(request).Variants.Where(v => Footprint.HasWings(v.Parameters.Shape)))
                 Assert.Contains(v.Parameters.WingWidth, new[] { 12.0, 18.0 });
     }
 
@@ -264,7 +301,7 @@ public class VariantTests(Xunit.Abstractions.ITestOutputHelper output)
         VariantFinder.Find(request); // warm up
 
         var worst = 0L;
-        foreach (var r in Requests.Append(request))
+        foreach (var r in Requests.Append(request).Append(Request(20000, 120, 120, 30)))
         {
             var watch = Stopwatch.StartNew();
             VariantFinder.Find(r);

@@ -65,7 +65,7 @@ public sealed partial class GeneratorViewModel
             field.Changed += () => FindCommand.RaiseCanExecuteChanged();
     }
 
-    /// <summary>Runs the search off the UI thread and shows up to three cards.</summary>
+    /// <summary>Runs the search off the UI thread and shows a card for every variant.</summary>
     private async void Find()
     {
         if (_isSearching)

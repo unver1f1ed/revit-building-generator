@@ -108,7 +108,7 @@ public static class Footprint
         };
     }
 
-    private static double PolygonArea(PlanPoint[] o) =>
+    internal static double PolygonArea(PlanPoint[] o) =>
         o.Select((a, i) => a.X * o[(i + 1) % o.Length].Y - o[(i + 1) % o.Length].X * a.Y).Sum() / 2;
 
     /// <summary>Ellipse with equal flat parts, symmetric, with a wider flat part in the south for the entrance.</summary>
