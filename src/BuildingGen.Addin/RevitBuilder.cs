@@ -1,5 +1,6 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Structure;
+using Autodesk.Revit.UI;
 using BuildingGen.Core;
 
 namespace BuildingGen.Addin;
@@ -15,6 +16,7 @@ internal static class RevitBuilder
     internal const string Mark = "AECGEN";
     private const string LevelPrefix = "GEN Поверх ";
     private const string GridPrefix = "GEN-";
+    private const string ViewName = "GEN 3D";
 
     // Base level, top level, base offset, top offset. Structural columns normally use the first set.
     private static readonly (BuiltInParameter BaseLevel, BuiltInParameter TopLevel, BuiltInParameter BaseOffset, BuiltInParameter TopOffset)[] ColumnParameterSets =
@@ -25,17 +27,32 @@ internal static class RevitBuilder
             BuiltInParameter.SCHEDULE_BASE_LEVEL_OFFSET_PARAM, BuiltInParameter.SCHEDULE_TOP_LEVEL_OFFSET_PARAM)
     ];
 
-    public static BuildOutcome Build(Autodesk.Revit.UI.UIDocument uiDoc, BuildingParameters p, BuildingLayout layout)
+    public static BuildOutcome Build(UIDocument uiDoc, BuildingParameters p, BuildingLayout layout)
     {
         var doc = uiDoc.Document;
-        return InGroup(doc, "Генератор будівлі: побудова", () =>
+        var warnings = new List<string>();
+        var count = 0;
+        ElementId viewId = ElementId.InvalidElementId;
+
+        InGroup(doc, "Генератор будівлі: побудова", () =>
         {
             InTransaction(doc, "Видалення попередньої будівлі", () => DeleteGenerated(doc));
-            var count = 0;
-            var warnings = new List<string>();
             InTransaction(doc, "Побудова будівлі", () => count = Create(doc, p, layout, warnings));
-            return new BuildOutcome(count, warnings);
+            InTransaction(doc, "Вид GEN 3D", () => viewId = EnsureView(doc));
+            return 0;
         });
+
+        // The active view can change only when no transaction is open, so this runs after the group is closed.
+        try
+        {
+            ShowView(uiDoc, viewId);
+        }
+        catch (Exception ex)
+        {
+            warnings.Add("Будівлю побудовано, але вид GEN 3D не вдалося відкрити: " + ex.Message);
+        }
+
+        return new BuildOutcome(count, warnings);
     }
 
     public static int Clear(Document doc) =>
@@ -45,6 +62,62 @@ internal static class RevitBuilder
             InTransaction(doc, "Видалення будівлі", () => count = DeleteGenerated(doc));
             return count;
         });
+
+    private static ElementId EnsureView(Document doc)
+    {
+        var views = new FilteredElementCollector(doc)
+            .OfCategory(BuiltInCategory.OST_Views)
+            .WhereElementIsNotElementType()
+            .Cast<View>()
+            .ToList();
+
+        for (var n = 1;; n++)
+        {
+            var name = n == 1 ? ViewName : ViewName + " " + n;
+            var existing = views.FirstOrDefault(v => v.Name == name);
+            if (existing is View3D { IsTemplate: false, IsPerspective: false })
+            {
+                return existing.Id;
+            }
+
+            if (existing is not null)
+            {
+                continue;
+            }
+
+            var viewType = new FilteredElementCollector(doc)
+                .OfClass(typeof(ViewFamilyType))
+                .Cast<ViewFamilyType>()
+                .FirstOrDefault(t => t.ViewFamily == ViewFamily.ThreeDimensional)
+                ?? throw new BuildFailure("У проєкті немає типу 3D-виду.");
+            var view = View3D.CreateIsometric(doc, viewType.Id);
+            view.Name = name;
+            return view.Id;
+        }
+    }
+
+    private static void ShowView(UIDocument uiDoc, ElementId viewId)
+    {
+        if (uiDoc.Document.GetElement(viewId) is not View view)
+        {
+            return;
+        }
+
+        if (uiDoc.ActiveView?.Id != viewId)
+        {
+            uiDoc.ActiveView = view;
+        }
+
+        uiDoc.RefreshActiveView();
+        foreach (var uiView in uiDoc.GetOpenUIViews())
+        {
+            if (uiView.ViewId == viewId)
+            {
+                uiView.ZoomToFit();
+                break;
+            }
+        }
+    }
 
     private static int Create(Document doc, BuildingParameters p, BuildingLayout layout, List<string> warnings)
     {
