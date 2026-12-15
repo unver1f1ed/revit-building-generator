@@ -88,10 +88,20 @@ internal sealed class GenerateHandler : IExternalEventHandler, IBuildingService
     private static BuildResult Run(UIApplication app, Request request)
     {
         var uiDoc = app.ActiveUIDocument ?? throw new BuildFailure("Немає відкритого проєкту. Відкрий проєкт Revit.");
+        var doc = uiDoc.Document;
+        if (doc.IsFamilyDocument)
+        {
+            throw new BuildFailure("Відкрито редактор сімейств. Відкрий проєкт Revit.");
+        }
+
+        if (doc.IsReadOnly)
+        {
+            throw new BuildFailure("Документ доступний лише для читання. Модель змінити не можна.");
+        }
 
         if (request.Action == BuildAction.Clear)
         {
-            var deleted = RevitBuilder.Clear(uiDoc.Document);
+            var deleted = RevitBuilder.Clear(doc);
             return new BuildResult(BuildAction.Clear, null, [], 0, 0, deleted, 0);
         }
 

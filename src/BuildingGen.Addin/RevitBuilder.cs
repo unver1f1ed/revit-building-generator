@@ -405,7 +405,13 @@ internal static class RevitBuilder
 
     private static void InTransaction(Document doc, string name, Action action)
     {
+        var cleaner = new FailureCleaner();
         using var transaction = new Transaction(doc, name);
+        var options = transaction.GetFailureHandlingOptions();
+        options.SetFailuresPreprocessor(cleaner);
+        options.SetClearAfterRollback(true);
+        options.SetForcedModalHandling(false);
+        transaction.SetFailureHandlingOptions(options);
         transaction.Start();
         try
         {
@@ -423,7 +429,9 @@ internal static class RevitBuilder
 
         if (transaction.Commit() != TransactionStatus.Committed)
         {
-            throw new BuildFailure("Revit відхилив зміни. Модель не змінено.");
+            throw new BuildFailure(cleaner.ErrorText is null
+                ? "Revit відхилив зміни. Модель не змінено."
+                : "Revit відхилив побудову: " + cleaner.ErrorText + ". Модель не змінено.");
         }
     }
 }
