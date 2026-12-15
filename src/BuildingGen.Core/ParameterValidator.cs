@@ -30,6 +30,19 @@ public static class ParameterValidator
         if (p.Shape != FootprintShape.Rectangle)
             CheckWing(errors, p);
 
+        CheckRange(errors, "Звуження", p.TaperPercent, 0, ParameterLimits.MaxTaperPercent, " %");
+        if (p.Ledges < 0 || p.Ledges > ParameterLimits.MaxLedges)
+            errors.Add($"Уступи: від 0 до {ParameterLimits.MaxLedges}.");
+        CheckRange(errors, "Поворот поверху", p.TwistPerFloor, 0, ParameterLimits.MaxTwistPerFloor, " °");
+        if (p.Facade is FacadeStyle.Windows or FacadeStyle.Mixed)
+            CheckRange(errors, "Крок вікон", p.WindowStep, ParameterLimits.MinWindowStep, ParameterLimits.MaxWindowStep);
+        if (!Enum.IsDefined(p.Facade))
+            errors.Add("Стиль фасаду: невідоме значення.");
+        if (!Enum.IsDefined(p.Use))
+            errors.Add("Призначення: невідоме значення.");
+
+        CheckTopWidth(errors, p);
+
         return errors;
     }
 
@@ -67,12 +80,34 @@ public static class ParameterValidator
         }
     }
 
-    private static void CheckRange(List<string> errors, string name, double value, double min, double max)
+    private static void CheckRange(List<string> errors, string name, double value, double min, double max,
+        string unit = " м")
     {
         if (!IsFinite(value))
             errors.Add($"{name}: введіть число.");
         else if (value < min - Tol || value > max + Tol)
-            errors.Add($"{name}: від {Fmt(min)} до {Fmt(max)} м.");
+            errors.Add($"{name}: від {Fmt(min)} до {Fmt(max)}{unit}.");
+    }
+
+    /// <summary>The narrowest part of the top floor must not become a sliver.</summary>
+    private static void CheckTopWidth(List<string> errors, BuildingParameters p)
+    {
+        if (!IsFinite(p.TaperPercent) || p.TaperPercent < 0 || p.TaperPercent > ParameterLimits.MaxTaperPercent
+            || !IsFinite(p.Width) || !IsFinite(p.Length) || p.Floors < 1)
+            return;
+
+        double narrow;
+        if (p.Shape == FootprintShape.Rectangle)
+            narrow = Math.Min(p.Width, p.Length);
+        else if (IsFinite(p.WingWidth))
+            narrow = p.WingWidth;
+        else
+            return;
+
+        var top = narrow * LayoutCalculator.FloorScale(p with { Ledges = Math.Clamp(p.Ledges, 0, ParameterLimits.MaxLedges) }, p.Floors - 1);
+        if (top < ParameterLimits.MinTopWidth - Tol)
+            errors.Add($"Верхній поверх надто вузький ({Fmt(top)} м), потрібно щонайменше {Fmt(ParameterLimits.MinTopWidth)} м. " +
+                       "Зменш звуження або збільш розміри.");
     }
 
     private static bool IsFinite(double value) => double.IsFinite(value);

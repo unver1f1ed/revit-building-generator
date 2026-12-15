@@ -206,4 +206,107 @@ public class ValidationTests
         Assert.Contains("Ширина", message);
         Assert.Contains("число", message);
     }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(60, true)]
+    [InlineData(-0.1, false)]
+    [InlineData(60.1, false)]
+    public void Taper_range(double taper, bool valid)
+    {
+        Assert.Equal(valid, Errors(Rect(w: 40, l: 40) with { TaperPercent = taper }).Count == 0);
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(5, true)]
+    [InlineData(-1, false)]
+    [InlineData(6, false)]
+    public void Ledges_range(int ledges, bool valid)
+    {
+        Assert.Equal(valid, Errors(Rect() with { Ledges = ledges }).Count == 0);
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(8, true)]
+    [InlineData(-0.1, false)]
+    [InlineData(8.1, false)]
+    public void Twist_range(double twist, bool valid)
+    {
+        Assert.Equal(valid, Errors(Rect() with { TwistPerFloor = twist }).Count == 0);
+    }
+
+    [Theory]
+    [InlineData(1.5, true)]
+    [InlineData(6, true)]
+    [InlineData(1.49, false)]
+    [InlineData(6.01, false)]
+    public void Window_step_range_when_windows_are_used(double step, bool valid)
+    {
+        Assert.Equal(valid, Errors(Rect() with { Facade = FacadeStyle.Windows, WindowStep = step }).Count == 0);
+        Assert.Equal(valid, Errors(Rect() with { Facade = FacadeStyle.Mixed, WindowStep = step }).Count == 0);
+    }
+
+    [Theory]
+    [InlineData(FacadeStyle.Solid)]
+    [InlineData(FacadeStyle.Glass)]
+    public void Window_step_is_ignored_without_windows(FacadeStyle style)
+    {
+        Assert.Empty(Errors(Rect() with { Facade = style, WindowStep = 0 }));
+    }
+
+    [Fact]
+    public void Top_floor_of_a_rectangle_must_stay_two_meters_wide()
+    {
+        // 10 x 80 with 60 % taper: the top is 4 m wide, fine. With 5 % of 10 it would not be.
+        Assert.Empty(Errors(Rect(w: 10, l: 80, stepX: 10) with { TaperPercent = 60, Floors = 5 }));
+        // wing 3 m, top 0.4: 1.2 m, too narrow
+        var message = Assert.Single(Errors(LShape(wing: 3) with { TaperPercent = 60, Floors = 5 }));
+        Assert.Contains("Верхній поверх", message);
+    }
+
+    [Fact]
+    public void Top_width_limit_is_exact_for_the_wing()
+    {
+        // wing 5, scale 0.6 gives exactly 3 m: fine. wing 3, scale 0.6 gives 1.8 m: too narrow.
+        Assert.Empty(Errors(LShape(wing: 5) with { TaperPercent = 40, Floors = 5 }));
+        Assert.Single(Errors(LShape(wing: 3) with { TaperPercent = 40, Floors = 5 }));
+        // exactly 2 m: wing 4 at 50 %
+        Assert.Empty(Errors(LShape(wing: 4) with { TaperPercent = 50, Floors = 5 }));
+    }
+
+    [Fact]
+    public void Top_width_uses_the_ledge_scale_and_ignores_taper_with_one_floor()
+    {
+        Assert.Single(Errors(LShape(wing: 3) with { TaperPercent = 60, Floors = 4, Ledges = 1 }));
+        Assert.Empty(Errors(LShape(wing: 3) with { TaperPercent = 60, Floors = 1 }));
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void New_fields_reject_non_finite_numbers(double bad)
+    {
+        Assert.NotEmpty(Errors(Rect() with { TaperPercent = bad }));
+        Assert.NotEmpty(Errors(Rect() with { TwistPerFloor = bad }));
+        Assert.NotEmpty(Errors(Rect() with { WindowStep = bad }));
+    }
+
+    [Fact]
+    public void Unknown_enum_values_are_errors()
+    {
+        Assert.NotEmpty(Errors(Rect() with { Facade = (FacadeStyle)99 }));
+        Assert.NotEmpty(Errors(Rect() with { Use = (BuildingUse)99 }));
+    }
+
+    [Fact]
+    public void New_field_messages_name_the_parameter()
+    {
+        Assert.Contains("Звуження", Assert.Single(Errors(Rect() with { TaperPercent = 70 })));
+        Assert.Contains("Уступи", Assert.Single(Errors(Rect() with { Ledges = 9 })));
+        Assert.Contains("Поворот поверху", Assert.Single(Errors(Rect() with { TwistPerFloor = 20 })));
+        Assert.Contains("Крок вікон", Assert.Single(Errors(Rect() with { WindowStep = 9 })));
+    }
 }

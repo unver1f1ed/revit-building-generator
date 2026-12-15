@@ -36,16 +36,149 @@ public static class LayoutCalculator
         }
 
         var floorArea = Area(parameters);
-        // Stub: straight building with solid walls. Taper, ledges, twist, facade and use come next.
-        var walls = outline.Select((start, i) =>
-            new WallSegment(start, outline[(i + 1) % outline.Length], WallFill.Solid, [])).ToList();
-        var floors = elevations.Select(z =>
-            new FloorPlan(z, parameters.FloorHeight, outline, walls, columns, floorArea, FloorUse.Office)).ToList();
-        return new BuildingLayout(outline, elevations, axes, columns, floorArea, floorArea * parameters.Floors)
+        var floors = BuildFloors(parameters, outline, columns, elevations, floorArea);
+        return new BuildingLayout(outline, elevations, axes, columns, floorArea, floors.Sum(f => f.Area))
         {
             Floors = floors
         };
     }
+
+    /// <summary>Plain scale of floor <paramref name="index"/>: 1 at the bottom, 1 - taper at the top.</summary>
+    internal static double FloorScale(BuildingParameters p, int index)
+    {
+        var count = p.Floors;
+        if (count <= 1)
+            return 1;
+        var taper = p.TaperPercent / 100;
+        if (p.Ledges <= 0)
+            return 1 - taper * index / (count - 1);
+
+        var groups = Math.Min(p.Ledges, count - 1) + 1;
+        var group = index * groups / count;
+        return 1 - taper * group / (groups - 1);
+    }
+
+    private static List<FloorPlan> BuildFloors(BuildingParameters p, PlanPoint[] baseOutline,
+        IReadOnlyList<PlanPoint> groundColumns, double[] elevations, double groundArea)
+    {
+        double cx = p.Width / 2, cy = p.Length / 2;
+        var floors = new List<FloorPlan>(p.Floors);
+        var columns = groundColumns;
+        for (var i = 0; i < p.Floors; i++)
+        {
+            var scale = FloorScale(p, i);
+            var outline = Transform(baseOutline, cx, cy, scale, i * p.TwistPerFloor);
+            if (i > 0)
+                columns = columns.Where(c => Polygon.ContainsOrTouches(outline, c, ParameterLimits.Tolerance)).ToList();
+
+            floors.Add(new FloorPlan(
+                elevations[i],
+                p.FloorHeight,
+                outline,
+                BuildWalls(outline, p.Facade, i, p.WindowStep),
+                columns,
+                scale == 1 ? groundArea : groundArea * scale * scale,
+                UseOf(p.Use, i, p.Floors)));
+        }
+        return floors;
+    }
+
+    /// <summary>Scales and turns the outline around the center of the bounding rectangle. Exact when nothing changes.</summary>
+    private static PlanPoint[] Transform(PlanPoint[] outline, double cx, double cy, double scale, double angleDegrees)
+    {
+        if (scale == 1 && angleDegrees == 0)
+            return outline;
+
+        var angle = angleDegrees * Math.PI / 180;
+        double cos = Math.Cos(angle), sin = Math.Sin(angle);
+        return outline.Select(v =>
+        {
+            double dx = v.X - cx, dy = v.Y - cy;
+            return new PlanPoint(cx + scale * (dx * cos - dy * sin), cy + scale * (dx * sin + dy * cos));
+        }).ToArray();
+    }
+
+    private static FloorUse UseOf(BuildingUse use, int floor, int floorCount)
+    {
+        switch (use)
+        {
+            case BuildingUse.Office:
+                return FloorUse.Office;
+            case BuildingUse.Residential:
+                return floorCount == 1 ? FloorUse.Residential : floor == 0 ? FloorUse.Retail : FloorUse.Residential;
+            default:
+                if (floor == 0)
+                    return FloorUse.Retail;
+                var upper = floorCount - 1;
+                var offices = (upper + 2) / 3;
+                return floor <= offices ? FloorUse.Office : FloorUse.Residential;
+        }
+    }
+
+    /// <summary>Length of the solid wall that holds the entrance door in a glass ground floor, meters.</summary>
+    private const double DoorBay = 3;
+
+    /// <summary>A window center is never closer than this to a wall end, meters.</summary>
+    private const double WindowEdgeMargin = 1;
+
+    /// <summary>A window center is never closer than this to the door, meters.</summary>
+    private const double DoorWindowGap = 1.8;
+
+    private static List<WallSegment> BuildWalls(PlanPoint[] outline, FacadeStyle style, int floor, double windowStep)
+    {
+        var glass = style == FacadeStyle.Glass || (style == FacadeStyle.Mixed && floor == 0);
+        var windows = style == FacadeStyle.Windows || (style == FacadeStyle.Mixed && floor > 0);
+        var walls = new List<WallSegment>();
+
+        for (var k = 0; k < outline.Length; k++)
+        {
+            PlanPoint a = outline[k], b = outline[(k + 1) % outline.Length];
+            var length = Distance(a, b);
+            var entrance = floor == 0 && k == 0;
+
+            if (glass)
+            {
+                if (!entrance)
+                {
+                    walls.Add(new WallSegment(a, b, WallFill.Glass, []));
+                    continue;
+                }
+                var before = (length - DoorBay) / 2;
+                var p1 = Lerp(a, b, before / length);
+                var p2 = Lerp(a, b, (before + DoorBay) / length);
+                walls.Add(new WallSegment(a, p1, WallFill.Glass, []));
+                walls.Add(new WallSegment(p1, p2, WallFill.Solid, [new WallOpening(OpeningKind.Door, DoorBay / 2)]));
+                walls.Add(new WallSegment(p2, b, WallFill.Glass, []));
+                continue;
+            }
+
+            var openings = new List<WallOpening>();
+            if (entrance)
+                openings.Add(new WallOpening(OpeningKind.Door, length / 2));
+            if (windows)
+                foreach (var offset in WindowOffsets(length, windowStep))
+                    if (!entrance || Math.Abs(offset - length / 2) >= DoorWindowGap - 1e-9)
+                        openings.Add(new WallOpening(OpeningKind.Window, offset));
+            openings.Sort((x, y) => x.Offset.CompareTo(y.Offset));
+            walls.Add(new WallSegment(a, b, WallFill.Solid, openings));
+        }
+        return walls;
+    }
+
+    /// <summary>Evenly spread window centers, the group centered on the wall.</summary>
+    private static IEnumerable<double> WindowOffsets(double length, double step)
+    {
+        var span = length - 2 * WindowEdgeMargin;
+        if (span < -ParameterLimits.Tolerance)
+            yield break;
+        var count = (int)Math.Floor(span / step + 1e-9) + 1;
+        for (var j = 0; j < count; j++)
+            yield return length / 2 + (j - (count - 1) / 2.0) * step;
+    }
+
+    private static double Distance(PlanPoint a, PlanPoint b) => Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y));
+
+    private static PlanPoint Lerp(PlanPoint a, PlanPoint b, double t) => new(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t);
 
     /// <summary>Grid lines stick out of the outline by this much, meters.</summary>
     private const double AxisOverhang = 2;
