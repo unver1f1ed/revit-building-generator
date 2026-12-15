@@ -15,14 +15,62 @@ public static class LayoutCalculator
         for (var i = 0; i < elevations.Length; i++)
             elevations[i] = i * parameters.FloorHeight;
 
+        var xs = AxisPositions(parameters.Width, parameters.GridStepX);
+        var ys = AxisPositions(parameters.Length, parameters.GridStepY);
+
+        var axes = new List<GridAxis>();
+        for (var i = 0; i < xs.Count; i++)
+            axes.Add(new GridAxis($"GEN-{i + 1}",
+                new PlanPoint(xs[i], -AxisOverhang), new PlanPoint(xs[i], parameters.Length + AxisOverhang)));
+        for (var j = 0; j < ys.Count; j++)
+            axes.Add(new GridAxis($"GEN-{Letters(j)}",
+                new PlanPoint(-AxisOverhang, ys[j]), new PlanPoint(parameters.Width + AxisOverhang, ys[j])));
+
+        var columns = new List<PlanPoint>();
+        foreach (var y in ys)
+        foreach (var x in xs)
+        {
+            var point = new PlanPoint(x, y);
+            if (Polygon.ContainsOrTouches(outline, point, ParameterLimits.Tolerance))
+                columns.Add(point);
+        }
+
         var floorArea = Area(parameters);
-        return new BuildingLayout(
-            outline,
-            elevations,
-            Array.Empty<GridAxis>(),
-            Array.Empty<PlanPoint>(),
-            floorArea,
-            floorArea * parameters.Floors);
+        return new BuildingLayout(outline, elevations, axes, columns, floorArea, floorArea * parameters.Floors);
+    }
+
+    /// <summary>Grid lines stick out of the outline by this much, meters.</summary>
+    private const double AxisOverhang = 2;
+
+    /// <summary>Remainder shorter than this is merged into the last grid bay, meters.</summary>
+    private const double MinEdgeBay = 1;
+
+    /// <summary>Positions 0, s, 2s.. up to the edge; the edge always gets an axis.</summary>
+    private static List<double> AxisPositions(double size, double step)
+    {
+        const double tol = ParameterLimits.Tolerance;
+        var positions = new List<double>();
+        for (var i = 0; i * step <= size + tol; i++)
+            positions.Add(i * step);
+
+        var last = positions.Count - 1;
+        var gap = size - positions[last];
+        if (gap <= tol)
+            positions[last] = size;
+        else if (last > 0 && gap < MinEdgeBay - tol)
+            positions[last] = size;
+        else
+            positions.Add(size);
+        return positions;
+    }
+
+    /// <summary>A, B, .. Z, AA, AB, ..</summary>
+    private static string Letters(int index)
+    {
+        var name = "";
+        for (var n = index + 1; n > 0; n = (n - 1) / 26)
+            name = (char)('A' + (n - 1) % 26) + name;
+        return name;
     }
 
     private static PlanPoint[] BuildOutline(BuildingParameters p)
