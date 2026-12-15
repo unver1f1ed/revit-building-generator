@@ -19,7 +19,7 @@ public static class Cities
 /// <param name="MaxHours">The sunniest wall.</param>
 public sealed record SunResult(IReadOnlyList<IReadOnlyList<double>> Hours, double AverageHours, double MaxHours);
 
-/// <summary>Direct sun on the facade on a clear day. Plan +Y is north. The building shades itself, nothing else does.</summary>
+/// <summary>Direct sun on the facade on a clear day. Plan +Y is north. Only the building itself and the neighbor give shade.</summary>
 /// <remarks>
 /// Approximations: solar time only (no time zone, no equation of time), declination from a one-term formula,
 /// no atmosphere. The day is cut into 10 minute steps, each judged at its middle. Every wall is tested at
@@ -33,18 +33,31 @@ public static class SunCalculator
     /// <summary>Hits closer than this to the start of the ray are the wall itself or its neighbour, meters.</summary>
     private const double MinHitDistance = 0.01;
 
-    public static SunResult Calculate(BuildingLayout layout, double latitude, DateOnly date)
+    public static SunResult Calculate(BuildingLayout layout, double latitude, DateOnly date, Neighbor? neighbor = null)
     {
         ArgumentNullException.ThrowIfNull(layout);
-        return Calculate(layout, latitude, date, -1);
+        return Calculate(layout, latitude, date, -1, neighbor: neighbor);
     }
 
-    /// <summary>Like <see cref="Calculate(BuildingLayout, double, DateOnly)"/>, optionally only for one floor (others stay 0).</summary>
+    /// <summary>Unit vector towards the sun: east, north, up. Up is negative at night.</summary>
+    /// <param name="solarTime">Hours, 12 is when the sun stands exactly in the south.</param>
+    public static (double East, double North, double Up) Direction(double latitude, DateOnly date, double solarTime)
+    {
+        var declination = 23.45 * Math.Sin(2 * Math.PI * (284 + date.DayOfYear) / 365) * Math.PI / 180;
+        var phi = latitude * Math.PI / 180;
+        var hourAngle = (solarTime - 12) * 15 * Math.PI / 180;
+        return (-Math.Cos(declination) * Math.Sin(hourAngle),
+            Math.Sin(declination) * Math.Cos(phi) - Math.Cos(declination) * Math.Sin(phi) * Math.Cos(hourAngle),
+            Math.Sin(declination) * Math.Sin(phi) + Math.Cos(declination) * Math.Cos(phi) * Math.Cos(hourAngle));
+    }
+
+    /// <summary>Like <see cref="Calculate(BuildingLayout, double, DateOnly, Neighbor)"/>, optionally only for one floor (others stay 0).</summary>
     internal static SunResult Calculate(BuildingLayout layout, double latitude, DateOnly date, int onlyFloor,
-        double stepHours = StepHours, int points = PointsPerWall)
+        double stepHours = StepHours, int points = PointsPerWall, Neighbor? neighbor = null)
     {
         var samples = SunSamples(latitude, date, stepHours);
         var walls = Flatten(layout);
+        var shading = neighbor is null ? walls : [.. walls, .. NeighborWalls(layout, neighbor)];
 
         var hours = new double[layout.Floors.Count][];
         for (var f = 0; f < hours.Length; f++)
@@ -56,7 +69,7 @@ public static class SunCalculator
             if (onlyFloor >= 0 && target.Floor != onlyFloor)
                 continue;
 
-            var h = WallHours(target, walls, samples, stepHours, points);
+            var h = WallHours(target, shading, samples, stepHours, points);
             hours[target.Floor][target.Index] = h;
             var wallArea = target.Length * (target.Top - target.Bottom);
             area += wallArea;
@@ -100,16 +113,11 @@ public static class SunCalculator
     /// <summary>Sun directions for every 10 minute step while the sun is above the horizon.</summary>
     private static List<Sample> SunSamples(double latitude, DateOnly date, double stepHours)
     {
-        var declination = 23.45 * Math.Sin(2 * Math.PI * (284 + date.DayOfYear) / 365) * Math.PI / 180;
-        var phi = latitude * Math.PI / 180;
         var result = new List<Sample>();
         for (var k = 0; k < Math.Round(24 / stepHours); k++)
         {
             var solarTime = (k + 0.5) * stepHours;
-            var hourAngle = (solarTime - 12) * 15 * Math.PI / 180;
-            var east = -Math.Cos(declination) * Math.Sin(hourAngle);
-            var north = Math.Sin(declination) * Math.Cos(phi) - Math.Cos(declination) * Math.Sin(phi) * Math.Cos(hourAngle);
-            var up = Math.Sin(declination) * Math.Sin(phi) + Math.Cos(declination) * Math.Cos(phi) * Math.Cos(hourAngle);
+            var (east, north, up) = Direction(latitude, date, solarTime);
             var horizontal = Math.Sqrt(east * east + north * north);
             if (up <= 0 || horizontal < 1e-12)
                 continue;
@@ -126,21 +134,31 @@ public static class SunCalculator
             var floor = layout.Floors[f];
             for (var w = 0; w < floor.Walls.Count; w++)
             {
-                var s = floor.Walls[w];
-                double ex = s.End.X - s.Start.X, ey = s.End.Y - s.Start.Y;
-                var length = Math.Sqrt(ex * ex + ey * ey);
-                if (length < 1e-9)
-                    continue;
-                walls.Add(new Wall
-                {
-                    Floor = f, Index = w,
-                    X1 = s.Start.X, Y1 = s.Start.Y, X2 = s.End.X, Y2 = s.End.Y,
-                    Ex = ex, Ey = ey, Nx = ey / length, Ny = -ex / length, Length = length,
-                    Bottom = floor.Elevation, Top = floor.Elevation + floor.Height,
-                });
+                var wall = MakeWall(f, w, floor.Walls[w].Start, floor.Walls[w].End, floor.Elevation, floor.Elevation + floor.Height);
+                if (wall.Length >= 1e-9)
+                    walls.Add(wall);
             }
         }
         return walls;
+    }
+
+    private static IEnumerable<Wall> NeighborWalls(BuildingLayout layout, Neighbor neighbor)
+    {
+        var outline = neighbor.Outline(layout);
+        return outline.Select((start, i) => MakeWall(-1, i, start, outline[(i + 1) % outline.Length], 0, neighbor.Height));
+    }
+
+    private static Wall MakeWall(int floor, int index, PlanPoint start, PlanPoint end, double bottom, double top)
+    {
+        double ex = end.X - start.X, ey = end.Y - start.Y;
+        var length = Math.Sqrt(ex * ex + ey * ey);
+        return new Wall
+        {
+            Floor = floor, Index = index,
+            X1 = start.X, Y1 = start.Y, X2 = end.X, Y2 = end.Y,
+            Ex = ex, Ey = ey, Nx = ey / length, Ny = -ex / length, Length = length,
+            Bottom = bottom, Top = top,
+        };
     }
 
     private static double WallHours(Wall target, List<Wall> walls, List<Sample> samples, double stepHours, int points)

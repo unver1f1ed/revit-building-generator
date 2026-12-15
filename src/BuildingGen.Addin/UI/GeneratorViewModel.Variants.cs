@@ -83,7 +83,8 @@ public sealed partial class GeneratorViewModel
                 return;
 
             VariantCards = result.Variants
-                .Select(v => new VariantCard(v, request.SiteWidth, request.SiteLength, new RelayCommand(() => ApplyVariant(v))))
+                .Select(v => new VariantCard(v, request.SiteWidth, request.SiteLength,
+                    new RelayCommand(() => ShowVariant(v)), new RelayCommand(() => BuildVariant(v))))
                 .ToList();
             VariantNote = result.Note;
         }
@@ -102,7 +103,21 @@ public sealed partial class GeneratorViewModel
         }
     }
 
-    /// <summary>Fills all fields from a variant and builds it at once.</summary>
+    private void ShowVariant(Variant variant)
+    {
+        ApplyVariant(variant);
+        ScheduleLiveBuild();
+        IsPreviewVisible = true;
+        Growth++;
+    }
+
+    private void BuildVariant(Variant variant)
+    {
+        ApplyVariant(variant);
+        Build();
+    }
+
+    /// <summary>Fills all fields. The chosen facade and use stay, because the search does not decide them.</summary>
     private void ApplyVariant(Variant variant)
     {
         if (_selectedPreset is not null)
@@ -110,8 +125,12 @@ public sealed partial class GeneratorViewModel
             _selectedPreset = null;
             Raise(nameof(SelectedPreset));
         }
-        ApplyParameters(variant.Parameters);
+        ApplyParameters(variant.Parameters with
+        {
+            Facade = _facade,
+            WindowStep = WindowStep.HasError ? variant.Parameters.WindowStep : WindowStep.Value,
+            Use = _use,
+        });
         Revalidate();
-        Build();
     }
 }

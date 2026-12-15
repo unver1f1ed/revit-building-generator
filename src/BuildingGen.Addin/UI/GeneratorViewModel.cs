@@ -23,7 +23,6 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
     private FootprintShape _shape;
     private FacadeStyle _facade;
     private BuildingUse _use;
-    private BuildingParameters? _lastRequested;
     private BuildingParameters? _lastInput;
     private bool _lastIsDraft;
     private IReadOnlyList<string> _validationErrors = [];
@@ -75,6 +74,7 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
         _liveTimer.Tick += OnLiveTick;
 
         InitializeDisplay();
+        InitializePreview();
         InitializeVariants();
 
         _service.Completed += OnCompleted;
@@ -164,6 +164,7 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
             ApplyParameters(value.Parameters);
             Revalidate();
             ScheduleLiveBuild();
+            Growth++;
         }
     }
 
@@ -229,8 +230,14 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
     public bool IsBusy
     {
         get => _isBusy;
-        private set => Set(ref _isBusy, value);
+        private set
+        {
+            if (Set(ref _isBusy, value))
+                Raise(nameof(BuildButtonText));
+        }
     }
+
+    public string BuildButtonText => _isBusy ? "Працюю..." : "Побудувати";
 
     public bool HasResult
     {
@@ -274,6 +281,7 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
         _liveTimer.Stop();
         _liveTimer.Tick -= OnLiveTick;
         DisposeDisplay();
+        DisposePreview();
         _service.Completed -= OnCompleted;
     }
 
@@ -344,6 +352,9 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
     {
         ValidationErrors = ParameterValidator.Validate(Parameters);
         BuildCommand.RaiseCanExecuteChanged();
+        QueuePreview();
+        if (_hasBuilt && !_liveMode && Parameters != _lastInput)
+            StatusText = "Параметри змінено. Натисни «Побудувати», щоб оновити модель у Revit.";
     }
 
     private void Build() => Build(draft: false);
@@ -360,7 +371,7 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
         if (draft)
             parameters = parameters with { Facade = FacadeStyle.Solid };
         _lastIsDraft = draft;
-        _lastRequested = parameters;
+        StatusText = draft ? "Оновлюю чернетку..." : "Будую в Revit. Багато вікон може зайняти до пів хвилини.";
         Send(() => _service.RequestBuild(parameters, display));
     }
 
@@ -418,7 +429,8 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
             AreaText = "0 м²";
             ElementsText = "0";
             StatusText = $"Будівлю очищено, видалено елементів: {result.ElementCount}.";
-            OnModelCleared();
+            _hasBuilt = false;
+            _displayTimer.Stop();
         }
         else
         {
@@ -428,9 +440,12 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
             StatusText = _lastIsDraft
                 ? "Чернетка без вікон і скла. Натисни «Побудувати» для повного фасаду."
                 : "Будівлю побудовано.";
-            OnModelBuilt(_lastRequested);
+            _hasBuilt = true;
+            // The finished model matters more now than the preview that covers it.
+            if (!_lastIsDraft)
+                IsPreviewVisible = false;
         }
-        ElapsedText = result.ElapsedMs.ToString(CultureInfo.InvariantCulture) + " мс";
+        ElapsedText = (result.ElapsedMs / 1000.0).ToString(result.ElapsedMs < 9950 ? "0.0" : "0", Uk) + " с";
         HasResult = true;
     }
 

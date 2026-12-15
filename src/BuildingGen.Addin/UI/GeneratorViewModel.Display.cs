@@ -25,13 +25,11 @@ public sealed partial class GeneratorViewModel
     private City _city = Cities.All[0];
     private int _dayOfYear = DisplayOptions.Plain.Date.DayOfYear;
     private bool _hasBuilt;
-    private int _sunVersion;
+    private bool _hasNeighbor;
     private BuildingLayout? _sunLayout;
     private SunResult? _sunResult;
-    private string _sunAverageText = "";
+    private string _sunAverageText = "Рахую сонце...";
     private string _sunShareText = "";
-    private string _sunHint = "";
-    private string _legendRight = "";
 
     public IReadOnlyList<ColorOption> ColorOptions { get; } =
     [
@@ -46,6 +44,23 @@ public sealed partial class GeneratorViewModel
     /// <summary>Hours of sun a wall needs to count as sunny in the share below. Does not affect colors.</summary>
     public NumberField MinHours { get; private set; } = null!;
 
+    public NumberField NeighborDistance { get; private set; } = null!;
+    public NumberField NeighborHeight { get; private set; } = null!;
+
+    /// <summary>A building in the south that only takes part in the sun calculation and the preview.</summary>
+    public bool HasNeighbor
+    {
+        get => _hasNeighbor;
+        set
+        {
+            if (!Set(ref _hasNeighbor, value))
+                return;
+            NeighborDistance.IsVisible = value;
+            NeighborHeight.IsVisible = value;
+            OnDisplayChanged();
+        }
+    }
+
     public RelayCommand SetMarchCommand { get; private set; } = null!;
     public RelayCommand SetJuneCommand { get; private set; } = null!;
     public RelayCommand SetDecemberCommand { get; private set; } = null!;
@@ -57,6 +72,8 @@ public sealed partial class GeneratorViewModel
         {
             if (!Set(ref _colorMode, value))
                 return;
+            // The buttons that stop the animation are visible only in the sun mode.
+            Play(day: false, year: false);
             Raise(nameof(IsSunVisible));
             OnDisplayChanged();
         }
@@ -96,15 +113,17 @@ public sealed partial class GeneratorViewModel
 
     public bool IsSunVisible => _colorMode == ColorMode.BySun;
 
-    public DisplayOptions CurrentDisplay => new(_colorMode, _city.Latitude, Date);
+    public DisplayOptions CurrentDisplay => new(_colorMode, _city.Latitude, Date,
+        _hasNeighbor && !NeighborDistance.HasError && !NeighborHeight.HasError
+            ? new Neighbor(NeighborDistance.Value, NeighborHeight.Value)
+            : null);
 
     public string SunAverageText { get => _sunAverageText; private set => Set(ref _sunAverageText, value); }
     public string SunShareText { get => _sunShareText; private set => Set(ref _sunShareText, value); }
-    public string SunHint { get => _sunHint; private set => Set(ref _sunHint, value); }
 
     public Brush? LegendGradient { get; private set; }
     public string LegendLeft { get; private set; } = "";
-    public string LegendRight { get => _legendRight; private set => Set(ref _legendRight, value); }
+    public string LegendRight { get; private set; } = "";
     public IReadOnlyList<LegendSwatch> LegendSwatches { get; private set; } = [];
     public bool HasLegendGradient => LegendGradient is not null;
     public bool HasLegendSwatches => LegendSwatches.Count > 0;
@@ -114,6 +133,11 @@ public sealed partial class GeneratorViewModel
         MinHours = new NumberField("Мінімум сонця", "год", 0, 12, 0.5, 1, 4);
         MinHours.Changed += ShowSunNumbers;
 
+        NeighborDistance = new NumberField("Відстань", "м", 5, 80, 1, 0, 20) { IsVisible = false };
+        NeighborHeight = new NumberField("Висота", "м", 3, 100, 1, 0, 25) { IsVisible = false };
+        NeighborDistance.Changed += OnDisplayChanged;
+        NeighborHeight.Changed += OnDisplayChanged;
+
         SetMarchCommand = new RelayCommand(() => SetDate(3, 22));
         SetJuneCommand = new RelayCommand(() => SetDate(6, 22));
         SetDecemberCommand = new RelayCommand(() => SetDate(12, 22));
@@ -121,23 +145,25 @@ public sealed partial class GeneratorViewModel
         _displayTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(DisplayDelayMs) };
         _displayTimer.Tick += OnDisplayTick;
         UpdateLegend();
-        UpdateSunHint();
     }
 
     private void DisposeDisplay()
     {
         _displayTimer.Stop();
         _displayTimer.Tick -= OnDisplayTick;
-        _sunVersion++;
     }
 
-    private void SetDate(int month, int day) => DayOfYear = new DateOnly(Year, month, day).DayOfYear;
+    private void SetDate(int month, int day)
+    {
+        Play(day: false, year: false);
+        DayOfYear = new DateOnly(Year, month, day).DayOfYear;
+    }
 
     /// <summary>Color mode, city or date changed. Recolors after the pause, never rebuilds.</summary>
     private void OnDisplayChanged()
     {
         UpdateLegend();
-        UpdateSunHint();
+        QueuePreview();
         _displayTimer.Stop();
         if (_hasBuilt)
             _displayTimer.Start();
@@ -150,66 +176,6 @@ public sealed partial class GeneratorViewModel
             return;
         var display = CurrentDisplay;
         Send(() => _service.RequestDisplay(display));
-        RefreshSun();
-    }
-
-    private void OnModelBuilt(BuildingParameters? parameters)
-    {
-        _hasBuilt = true;
-        _builtParameters = parameters;
-        UpdateSunHint();
-        RefreshSun();
-    }
-
-    private void OnModelCleared()
-    {
-        _hasBuilt = false;
-        _builtParameters = null;
-        _displayTimer.Stop();
-        _sunVersion++;
-        _sunLayout = null;
-        _sunResult = null;
-        SunAverageText = "";
-        SunShareText = "";
-        UpdateSunHint();
-        UpdateLegend();
-    }
-
-    private BuildingParameters? _builtParameters;
-
-    private void UpdateSunHint() =>
-        SunHint = _hasBuilt ? "" : "Побудуй будівлю, тоді тут з'являться години сонця.";
-
-    /// <summary>Calculates the sun on the last built building off the UI thread.</summary>
-    private async void RefreshSun()
-    {
-        var parameters = _builtParameters;
-        if (!_hasBuilt || parameters is null || _colorMode != ColorMode.BySun)
-            return;
-
-        var version = ++_sunVersion;
-        var latitude = _city.Latitude;
-        var date = Date;
-        SunAverageText = "Рахую сонце...";
-        SunShareText = "";
-        try
-        {
-            var (layout, sun) = await Task.Run(() =>
-            {
-                var l = LayoutCalculator.Calculate(parameters);
-                return (l, SunCalculator.Calculate(l, latitude, date));
-            });
-            if (_disposed || version != _sunVersion)
-                return;
-            _sunLayout = layout;
-            _sunResult = sun;
-            ShowSunNumbers();
-        }
-        catch (Exception ex)
-        {
-            if (!_disposed && version == _sunVersion)
-                SunAverageText = "Не вдалося порахувати сонце: " + ex.Message;
-        }
     }
 
     private void ShowSunNumbers()
@@ -223,8 +189,6 @@ public sealed partial class GeneratorViewModel
             ? $"Фасаду з сонцем від {MinHours.Value.ToString("0.##", Uk)} год: " +
               $"{SunCalculator.ShareAtLeast(_sunLayout, _sunResult, MinHours.Value) * 100:0} %"
             : "Мінімум сонця: введи число.";
-        if (_colorMode == ColorMode.BySun)
-            LegendRight = $"{Math.Max(_sunResult.MaxHours, 1).ToString("0.#", Uk)} год";
     }
 
     private void UpdateLegend()
@@ -249,7 +213,7 @@ public sealed partial class GeneratorViewModel
             case ColorMode.BySun:
                 LegendGradient = Gradient(Enumerable.Range(0, 4).Select(i => FacadePalette.SunColor(i / 3.0)));
                 LegendLeft = "0 год";
-                LegendRight = _sunResult is null ? "макс." : $"{Math.Max(_sunResult.MaxHours, 1).ToString("0.#", Uk)} год";
+                LegendRight = $"{FacadePalette.FullSunHours:0} год";
                 break;
         }
         Raise(nameof(LegendGradient));

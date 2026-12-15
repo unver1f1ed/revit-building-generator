@@ -1,12 +1,13 @@
 namespace BuildingGen.Core;
 
-public sealed record Preset(string Name, BuildingParameters Parameters);
+/// <param name="ShortName">Text for a small button.</param>
+public sealed record Preset(string ShortName, string Name, BuildingParameters Parameters);
 
 public static class Presets
 {
     public static IReadOnlyList<Preset> All { get; } =
     [
-        new("Офіс 6 поверхів", new BuildingParameters
+        new("Офіс", "Офіс 6 поверхів", new BuildingParameters
         {
             Floors = 6,
             FloorHeight = 3.6,
@@ -19,7 +20,7 @@ public static class Presets
             WindowStep = 3,
             Use = BuildingUse.Office,
         }),
-        new("Житловий L 9 поверхів", new BuildingParameters
+        new("Житло L", "Житловий L 9 поверхів", new BuildingParameters
         {
             Floors = 9,
             FloorHeight = 3.0,
@@ -33,7 +34,7 @@ public static class Presets
             WindowStep = 3,
             Use = BuildingUse.Residential,
         }),
-        new("Склад 1 поверх, крок 12 м", new BuildingParameters
+        new("Склад", "Склад 1 поверх, крок 12 м", new BuildingParameters
         {
             Floors = 1,
             FloorHeight = 5.0,
@@ -45,7 +46,7 @@ public static class Presets
             Facade = FacadeStyle.Solid,
             Use = BuildingUse.Office,
         }),
-        new("Скручена вежа 20 поверхів", new BuildingParameters
+        new("Вежа", "Скручена вежа 20 поверхів", new BuildingParameters
         {
             Floors = 20,
             FloorHeight = 3.4,
@@ -59,7 +60,7 @@ public static class Presets
             Facade = FacadeStyle.Glass,
             Use = BuildingUse.Mixed,
         }),
-        new("Вежа з терасами", new BuildingParameters
+        new("Тераси", "Вежа з терасами", new BuildingParameters
         {
             Floors = 12,
             FloorHeight = 3.2,

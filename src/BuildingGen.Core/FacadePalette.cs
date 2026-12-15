@@ -12,13 +12,16 @@ public enum ColorMode
 public readonly record struct Rgb(byte R, byte G, byte B);
 
 /// <summary>How the GEN 3D view is colored. Does not change the geometry.</summary>
-public sealed record DisplayOptions(ColorMode Mode, double Latitude, DateOnly Date)
+public sealed record DisplayOptions(ColorMode Mode, double Latitude, DateOnly Date, Neighbor? Neighbor = null)
 {
     public static DisplayOptions Plain { get; } = new(ColorMode.None, Cities.All[0].Latitude, new DateOnly(2026, 3, 22));
 }
 
 public static class FacadePalette
 {
+    /// <summary>Hours of sun shown in the hottest color. The same for every date, so winter looks colder than summer.</summary>
+    public const double FullSunHours = 12;
+
     private static readonly Rgb Retail = new(232, 131, 58);
     private static readonly Rgb Office = new(59, 130, 196);
     private static readonly Rgb Residential = new(95, 173, 86);
@@ -30,7 +33,7 @@ public static class FacadePalette
     public static IReadOnlyList<IReadOnlyList<Rgb>>? Colors(BuildingLayout layout, DisplayOptions display) =>
         Colors(layout, display, null);
 
-    /// <summary>Same, with a sun result that was already calculated for the same layout and date.</summary>
+    /// <summary>Same, with a sun result that was already calculated for the same layout and options.</summary>
     public static IReadOnlyList<IReadOnlyList<Rgb>>? Colors(BuildingLayout layout, DisplayOptions display, SunResult? sun)
     {
         ArgumentNullException.ThrowIfNull(layout);
@@ -42,11 +45,10 @@ public static class FacadePalette
             case ColorMode.ByUse:
                 return PerFloor(layout, (i, _) => UseColor(layout.Floors[i].Use));
             case ColorMode.BySun:
-                sun ??= SunCalculator.Calculate(layout, display.Latitude, display.Date);
-                var scale = Math.Max(sun.MaxHours, 1);
+                sun ??= SunCalculator.Calculate(layout, display.Latitude, display.Date, display.Neighbor);
                 return layout.Floors
                     .Select((floor, i) => (IReadOnlyList<Rgb>)floor.Walls
-                        .Select((_, w) => SunColor(sun.Hours[i][w] / scale)).ToList())
+                        .Select((_, w) => SunColor(sun.Hours[i][w] / FullSunHours)).ToList())
                     .ToList();
             default:
                 return null;

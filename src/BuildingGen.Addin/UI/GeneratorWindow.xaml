@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:BuildingGen.Addin.UI"
         Title="Генератор будівлі"
-        Width="520" Height="700" MinWidth="460" MinHeight="420"
+        Width="900" Height="700" MinWidth="460" MinHeight="420"
         FontFamily="Segoe UI" FontSize="14"
         Background="#F3F5F8" Foreground="#1B2430"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
@@ -338,6 +338,31 @@
             <Setter Property="FontSize" Value="13"/>
         </Style>
 
+        <Style x:Key="HeadToggle" TargetType="ToggleButton">
+            <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Box" Background="White" CornerRadius="8" Padding="10,4"
+                                BorderBrush="{StaticResource Accent}" BorderThickness="1">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="#E8EFFC"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="#DCE7FB"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="HintText" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{StaticResource Muted}"/>
             <Setter Property="FontSize" Value="12"/>
@@ -372,8 +397,11 @@
                         <TextBlock Text="{Binding ShapeText}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                         <TextBlock Text="{Binding FloorsText}" Margin="0,1,0,0"/>
                         <TextBlock Text="{Binding DetailsText}" Style="{StaticResource HintText}" Margin="0,1,0,6"/>
-                        <Button Style="{StaticResource SmallButton}" Content="Побудувати" HorizontalAlignment="Left"
-                                Command="{Binding BuildCommand}"/>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Style="{StaticResource SmallButton}" Content="Показати" Command="{Binding ShowCommand}"/>
+                            <Button Style="{StaticResource SmallButton}" Content="Побудувати" Margin="8,0,0,0"
+                                    Command="{Binding BuildCommand}"/>
+                        </StackPanel>
                     </StackPanel>
                 </Grid>
             </Border>
@@ -381,6 +409,101 @@
     </Window.Resources>
 
     <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <Border Width="380" Background="White" BorderBrush="#E1E6EE" BorderThickness="0,0,1,0"
+                Visibility="{Binding ShowPreviewPanel, Converter={StaticResource BoolToVisibility}}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <ui:BuildingPreview Scene="{Binding Scene}" Growth="{Binding Growth}"
+                                    ToolTip="Тягни мишкою, щоб обертати. Колесо змінює масштаб, подвійне клацання повертає вид."
+                                    ToolTipService.InitialShowDelay="1200"/>
+                <Button HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,12,12,0"
+                        Style="{StaticResource SmallButton}" Content="Ріст поверхів" Command="{Binding GrowCommand}"/>
+                <StackPanel Margin="14,12,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
+                    <TextBlock Text="Прев'ю" FontWeight="SemiBold" FontSize="15"/>
+                    <TextBlock Style="{StaticResource HintText}" Text="Червона стрілка: північ"/>
+                </StackPanel>
+                <TextBlock Text="Виправ параметри, щоб оновити прев'ю." Foreground="{StaticResource Danger}" FontSize="12"
+                           HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,8" IsHitTestVisible="False"
+                           Visibility="{Binding HasErrors, Converter={StaticResource BoolToVisibility}}"/>
+
+                <StackPanel Grid.Row="1" Margin="12,10,12,10">
+                    <UniformGrid Columns="3" Margin="-3,0">
+                        <UniformGrid.Resources>
+                            <Style TargetType="Border" BasedOn="{StaticResource Tile}">
+                                <Setter Property="Margin" Value="3,0,3,6"/>
+                            </Style>
+                            <Style x:Key="MetricNumber" TargetType="TextBlock" BasedOn="{StaticResource TileNumber}">
+                                <Setter Property="FontSize" Value="16"/>
+                            </Style>
+                        </UniformGrid.Resources>
+                        <Border>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource MetricNumber}" Text="{Binding MetricArea}"/>
+                                <TextBlock Style="{StaticResource TileLabel}" Text="загальна площа"/>
+                            </StackPanel>
+                        </Border>
+                        <Border>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource MetricNumber}" Text="{Binding MetricHeight}"/>
+                                <TextBlock Style="{StaticResource TileLabel}" Text="висота"/>
+                            </StackPanel>
+                        </Border>
+                        <Border>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource MetricNumber}" Text="{Binding MetricVolume}"/>
+                                <TextBlock Style="{StaticResource TileLabel}" Text="об'єм"/>
+                            </StackPanel>
+                        </Border>
+                        <Border>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource MetricNumber}" Text="{Binding MetricFacade}"/>
+                                <TextBlock Style="{StaticResource TileLabel}" Text="площа фасаду"/>
+                            </StackPanel>
+                        </Border>
+                        <Border ToolTip="Вікна пораховано за розміром 1,2 на 1,5 м. У Revit тип вікна може бути іншим.">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource MetricNumber}" Text="{Binding MetricGlass}"/>
+                                <TextBlock Style="{StaticResource TileLabel}" Text="скла у фасаді"/>
+                            </StackPanel>
+                        </Border>
+                        <Border ToolTip="Площа фасаду на квадратний метр площі. Менше значення: дешевше будувати й опалювати.">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource MetricNumber}" Text="{Binding MetricRatio}"/>
+                                <TextBlock Style="{StaticResource TileLabel}" Text="фасад / площа"/>
+                            </StackPanel>
+                        </Border>
+                    </UniformGrid>
+
+                    <ItemsControl ItemsSource="{Binding UseRows}" Margin="0,2,0,6" MinHeight="66">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="4,1">
+                                    <Border Width="14" Height="14" CornerRadius="4" Background="{Binding Brush}"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Share}" Width="52" TextAlignment="Right"
+                                               Foreground="{StaticResource Muted}"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Area}" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{Binding Text}" Margin="8,0,0,0"/>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Button Style="{StaticResource SmallButton}" Content="Зберегти таблицю (CSV)" HorizontalAlignment="Left"
+                            Click="OnSaveTable"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Grid Grid.Column="1">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -389,7 +512,14 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Margin="16,6,16,2">
-            <TextBlock Text="Генератор будівлі" FontSize="20" FontWeight="SemiBold"/>
+            <DockPanel>
+                <ToggleButton DockPanel.Dock="Right" Style="{StaticResource HeadToggle}" Margin="8,0,0,0"
+                              Content="{Binding CompactText}" IsChecked="{Binding IsCompact}"/>
+                <ToggleButton DockPanel.Dock="Right" Style="{StaticResource HeadToggle}" Content="Прев'ю"
+                              IsChecked="{Binding IsPreviewVisible}"
+                              Visibility="{Binding ShowTabs, Converter={StaticResource BoolToVisibility}}"/>
+                <TextBlock Text="Генератор будівлі" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            </DockPanel>
             <Border Height="3" Margin="0,4,0,0">
                 <ProgressBar IsIndeterminate="True" BorderThickness="0" Background="#E1E6EE"
                              Foreground="{StaticResource Accent}"
@@ -397,28 +527,23 @@
             </Border>
         </StackPanel>
 
-        <TabControl Grid.Row="1" Style="{StaticResource Tabs}">
+        <TabControl Grid.Row="1" Style="{StaticResource Tabs}"
+                    Visibility="{Binding ShowTabs, Converter={StaticResource BoolToVisibility}}">
             <TabItem Header="Форма">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16,8,16,0">
                     <StackPanel>
                         <Border Style="{StaticResource Card}">
-                            <Grid>
-                                <ComboBox ItemsSource="{Binding PresetOptions}" DisplayMemberPath="Name"
-                                          SelectedItem="{Binding SelectedPreset}" Padding="8,5"/>
-                                <TextBlock Text="Вибери готовий варіант" Margin="10,0,0,0" IsHitTestVisible="False"
-                                           VerticalAlignment="Center" Foreground="{StaticResource Muted}">
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
-                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding SelectedPreset}" Value="{x:Null}">
-                                                    <Setter Property="Visibility" Value="Visible"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                            </Grid>
+                            <StackPanel>
+                                <TextBlock Text="Готові форми" FontWeight="SemiBold" Foreground="{StaticResource Muted}" FontSize="12"/>
+                                <ListBox Style="{StaticResource Segmented}" Margin="-2,2,-2,1"
+                                         ItemsSource="{Binding PresetOptions}" SelectedItem="{Binding SelectedPreset}">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding ShortName}" ToolTip="{Binding Name}"/>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </StackPanel>
                         </Border>
 
                         <Border Style="{StaticResource Card}">
@@ -546,19 +671,52 @@
                                             Command="{Binding SetJuneCommand}"/>
                                     <Button Style="{StaticResource SmallButton}" Content="22 грудня" Margin="8,0,0,0"
                                             Command="{Binding SetDecemberCommand}"/>
+                                    <Button Style="{StaticResource SmallButton}" Content="{Binding PlayYearText}" Margin="8,0,0,0"
+                                            Command="{Binding PlayYearCommand}"/>
                                 </StackPanel>
 
                                 <ContentControl Content="{Binding MinHours}" ContentTemplate="{StaticResource FieldRow}"/>
 
                                 <Border Background="#EEF2F8" CornerRadius="8" Padding="12,6" Margin="0,4,0,0"
-                                        ToolTip="Пряме сонце в ясний день за сонячним часом. Тінь дає лише сама будівля.">
+                                        ToolTip="Пряме сонце в ясний день за сонячним часом. Тінь дають сама будівля і сусідній будинок.">
                                     <StackPanel>
                                         <TextBlock Text="{Binding SunAverageText}" TextWrapping="Wrap"/>
                                         <TextBlock Text="{Binding SunShareText}" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,3,0,0"/>
-                                        <TextBlock Text="{Binding SunHint}" Style="{StaticResource HintText}"/>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}"
+                                Visibility="{Binding IsSunVisible, Converter={StaticResource BoolToVisibility}}">
+                            <StackPanel>
+                                <CheckBox Style="{StaticResource SwitchBox}" Content="Сусідній будинок із півдня" Margin="0,4"
+                                          IsChecked="{Binding HasNeighbor}"/>
+                                <ContentControl Content="{Binding NeighborDistance}" ContentTemplate="{StaticResource FieldRow}"/>
+                                <ContentControl Content="{Binding NeighborHeight}" ContentTemplate="{StaticResource FieldRow}"/>
+                                <TextBlock Style="{StaticResource HintText}" Margin="0,2,0,2"
+                                           Text="Забирає сонце в розрахунку і в прев'ю. У моделі Revit його не буде."/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}"
+                                Visibility="{Binding IsSunVisible, Converter={StaticResource BoolToVisibility}}">
+                            <Grid Margin="0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="140"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="54"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Тінь у прев'ю" VerticalAlignment="Center"
+                                           ToolTip="Сонячний час: о 12:00 сонце точно на півдні. Прев'ю показує тінь лише на землі."/>
+                                <Slider Grid.Column="1" Margin="8,0" VerticalAlignment="Center" Style="{StaticResource FlatSlider}"
+                                        Minimum="4" Maximum="21" TickFrequency="0.25" IsSnapToTickEnabled="True"
+                                        SmallChange="0.25" LargeChange="1" Value="{Binding Hour, Mode=TwoWay}"/>
+                                <TextBlock Grid.Column="2" Text="{Binding HourText}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <Button Grid.Column="3" Style="{StaticResource SmallButton}" Content="{Binding PlayDayText}"
+                                        Command="{Binding PlayDayCommand}"/>
+                            </Grid>
                         </Border>
                     </StackPanel>
                 </ScrollViewer>
@@ -636,7 +794,7 @@
                 <DockPanel LastChildFill="False">
                     <CheckBox DockPanel.Dock="Right" Style="{StaticResource SwitchBox}" Content="Живий режим"
                               IsChecked="{Binding LiveMode}" VerticalAlignment="Center"/>
-                    <Button DockPanel.Dock="Left" Style="{StaticResource ActionButton}" Content="Побудувати"
+                    <Button DockPanel.Dock="Left" Style="{StaticResource ActionButton}" Content="{Binding BuildButtonText}" MinWidth="128"
                             Command="{Binding BuildCommand}"/>
                     <Button DockPanel.Dock="Left" Style="{StaticResource QuietButton}" Content="Очистити" Margin="10,0,0,0"
                             Command="{Binding ClearCommand}"/>
@@ -673,5 +831,6 @@
                            Foreground="{StaticResource Muted}"/>
             </StackPanel>
         </Border>
+        </Grid>
     </Grid>
 </Window>

@@ -15,9 +15,10 @@ public sealed class VariantCard
 
     private static readonly CultureInfo Uk = CultureInfo.GetCultureInfo("uk-UA");
 
-    public VariantCard(Variant variant, double siteWidth, double siteLength, ICommand build)
+    public VariantCard(Variant variant, double siteWidth, double siteLength, ICommand show, ICommand build)
     {
         Variant = variant;
+        ShowCommand = show;
         BuildCommand = build;
         var p = variant.Parameters;
 
@@ -50,6 +51,7 @@ public sealed class VariantCard
     public string DetailsText { get; }
     public PointCollection PlotPoints { get; }
     public PointCollection OutlinePoints { get; }
+    public ICommand ShowCommand { get; }
     public ICommand BuildCommand { get; }
 
     private static string Num(double value) => value.ToString("0.##", Uk);
