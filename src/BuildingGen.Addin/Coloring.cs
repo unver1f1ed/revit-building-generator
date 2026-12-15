@@ -1,4 +1,5 @@
 using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
 using BuildingGen.Core;
 
 namespace BuildingGen.Addin;
@@ -119,8 +120,9 @@ internal static class Coloring
             if (!colored)
             {
                 glass.SetSurfaceTransparency(GlassTransparency);
-                // Template walls are dark gray. Applies to this view only.
-                if (FindSolidFill(view.Document) is { } solid)
+                // Template walls are dark gray. Applies to this view only, and not on a dark canvas:
+                // Revit would turn the light tone into brown there.
+                if (UIThemeManager.CurrentCanvasTheme == UITheme.Light && FindSolidFill(view.Document) is { } solid)
                 {
                     walls = Overrides(solid, new Color(226, 220, 208));
                 }
