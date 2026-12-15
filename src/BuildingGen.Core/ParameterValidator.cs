@@ -1,8 +1,83 @@
+using System.Globalization;
+
 namespace BuildingGen.Core;
 
 public static class ParameterValidator
 {
+    private const double Tol = ParameterLimits.Tolerance;
+
     /// <summary>Returns error messages in Ukrainian. An empty list means the parameters are valid.</summary>
-    public static IReadOnlyList<string> Validate(BuildingParameters parameters) =>
-        throw new NotImplementedException();
+    public static IReadOnlyList<string> Validate(BuildingParameters parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        var errors = new List<string>();
+        var p = parameters;
+
+        if (p.Floors < ParameterLimits.MinFloors || p.Floors > ParameterLimits.MaxFloors)
+            errors.Add($"Кількість поверхів: від {ParameterLimits.MinFloors} до {ParameterLimits.MaxFloors}.");
+
+        CheckRange(errors, "Висота поверху", p.FloorHeight, ParameterLimits.MinFloorHeight, ParameterLimits.MaxFloorHeight);
+        CheckRange(errors, "Ширина", p.Width, ParameterLimits.MinSize, ParameterLimits.MaxSize);
+        CheckRange(errors, "Довжина", p.Length, ParameterLimits.MinSize, ParameterLimits.MaxSize);
+        CheckRange(errors, "Крок колон по X", p.GridStepX, ParameterLimits.MinGridStep, ParameterLimits.MaxGridStep);
+        CheckRange(errors, "Крок колон по Y", p.GridStepY, ParameterLimits.MinGridStep, ParameterLimits.MaxGridStep);
+
+        if (IsFinite(p.GridStepX) && IsFinite(p.Width) && p.GridStepX > p.Width + Tol)
+            errors.Add($"Крок колон по X ({Fmt(p.GridStepX)} м) більший за ширину будівлі ({Fmt(p.Width)} м).");
+        if (IsFinite(p.GridStepY) && IsFinite(p.Length) && p.GridStepY > p.Length + Tol)
+            errors.Add($"Крок колон по Y ({Fmt(p.GridStepY)} м) більший за довжину будівлі ({Fmt(p.Length)} м).");
+
+        if (p.Shape != FootprintShape.Rectangle)
+            CheckWing(errors, p);
+
+        return errors;
+    }
+
+    private static void CheckWing(List<string> errors, BuildingParameters p)
+    {
+        if (!IsFinite(p.WingWidth))
+        {
+            errors.Add("Ширина крила: введіть число.");
+            return;
+        }
+
+        if (p.WingWidth < ParameterLimits.MinWingWidth - Tol)
+        {
+            errors.Add($"Ширина крила: не менше {Fmt(ParameterLimits.MinWingWidth)} м.");
+            return;
+        }
+
+        if (!IsFinite(p.Width) || !IsFinite(p.Length))
+            return;
+
+        var clearance = ParameterLimits.MinWingClearance;
+        if (p.Shape == FootprintShape.L)
+        {
+            var max = Math.Min(p.Width, p.Length) - clearance;
+            if (p.WingWidth > max + Tol)
+                errors.Add($"Ширина крила для L-подібної форми: не більше {Fmt(max)} м " +
+                           $"(на {Fmt(clearance)} м менша за ширину і довжину).");
+        }
+        else
+        {
+            var max = Math.Min((p.Width - clearance) / 2, p.Length - clearance);
+            if (p.WingWidth > max + Tol)
+                errors.Add($"Ширина крила для U-подібної форми: не більше {Fmt(max)} м " +
+                           $"(між крилами лишається щонайменше {Fmt(clearance)} м).");
+        }
+    }
+
+    private static void CheckRange(List<string> errors, string name, double value, double min, double max)
+    {
+        if (!IsFinite(value))
+            errors.Add($"{name}: введіть число.");
+        else if (value < min - Tol || value > max + Tol)
+            errors.Add($"{name}: від {Fmt(min)} до {Fmt(max)} м.");
+    }
+
+    private static bool IsFinite(double value) => double.IsFinite(value);
+
+    /// <summary>Formats a number with a decimal comma.</summary>
+    internal static string Fmt(double value) =>
+        Math.Round(value, 2).ToString("0.##", CultureInfo.InvariantCulture).Replace('.', ',');
 }
