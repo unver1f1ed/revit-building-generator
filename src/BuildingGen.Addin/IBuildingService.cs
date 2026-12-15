@@ -8,7 +8,10 @@ namespace BuildingGen.Addin;
 /// </summary>
 public interface IBuildingService
 {
-    void RequestBuild(BuildingParameters parameters);
+    void RequestBuild(BuildingParameters parameters, DisplayOptions display);
+
+    /// <summary>Recolors the building made by the last build, without rebuilding it.</summary>
+    void RequestDisplay(DisplayOptions display);
 
     void RequestClear();
 
@@ -19,14 +22,15 @@ public interface IBuildingService
 public enum BuildAction
 {
     Build,
-    Clear
+    Clear,
+    Display
 }
 
 /// <param name="Error">User-facing text in Ukrainian, null on success.</param>
 /// <param name="Warnings">User-facing notes in Ukrainian, for example skipped columns.</param>
-/// <param name="Floors">Number of floors built, 0 for Clear.</param>
-/// <param name="TotalArea">Square meters, 0 for Clear.</param>
-/// <param name="ElementCount">Elements created by Build or deleted by Clear.</param>
+/// <param name="Floors">Number of floors built, 0 for Clear and Display.</param>
+/// <param name="TotalArea">Square meters, 0 for Clear and Display.</param>
+/// <param name="ElementCount">Elements created by Build, deleted by Clear or recolored by Display.</param>
 public sealed record BuildResult(
     BuildAction Action,
     string? Error,

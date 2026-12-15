@@ -7,6 +7,34 @@ public enum FootprintShape
     U
 }
 
+public enum FacadeStyle
+{
+    /// <summary>Walls without openings.</summary>
+    Solid,
+
+    /// <summary>Solid walls with windows every <see cref="BuildingParameters.WindowStep"/> meters.</summary>
+    Windows,
+
+    /// <summary>Curtain walls on every floor.</summary>
+    Glass,
+
+    /// <summary>Glass ground floor, windows above.</summary>
+    Mixed
+}
+
+/// <summary>What the building is for. Decides the use of each floor.</summary>
+public enum BuildingUse
+{
+    /// <summary>Offices on every floor.</summary>
+    Office,
+
+    /// <summary>Retail on the ground floor, apartments above. One floor means apartments only.</summary>
+    Residential,
+
+    /// <summary>Retail on the ground floor, offices on the lower third of the rest, apartments above.</summary>
+    Mixed
+}
+
 /// <summary>User input. All lengths are in meters.</summary>
 public sealed record BuildingParameters
 {
@@ -25,4 +53,20 @@ public sealed record BuildingParameters
 
     public double GridStepX { get; init; } = 6;
     public double GridStepY { get; init; } = 6;
+
+    /// <summary>How much smaller the top floor is than the ground floor, percent. 0 means straight walls.</summary>
+    public double TaperPercent { get; init; }
+
+    /// <summary>0 spreads the taper over all floors. N groups it into N ledges (terraces).</summary>
+    public int Ledges { get; init; }
+
+    /// <summary>Each floor is turned by this angle relative to the floor below, counter-clockwise, degrees.</summary>
+    public double TwistPerFloor { get; init; }
+
+    public FacadeStyle Facade { get; init; } = FacadeStyle.Windows;
+
+    /// <summary>Distance between window centers, meters.</summary>
+    public double WindowStep { get; init; } = 3;
+
+    public BuildingUse Use { get; init; } = BuildingUse.Office;
 }

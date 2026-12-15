@@ -16,7 +16,13 @@ internal sealed class GenerateHandler : IExternalEventHandler, IBuildingService
 
     internal void Attach(ExternalEvent externalEvent) => _event = externalEvent;
 
-    public void RequestBuild(BuildingParameters parameters) => Enqueue(new Request(BuildAction.Build, parameters));
+    public void RequestBuild(BuildingParameters parameters, DisplayOptions display) =>
+        Enqueue(new Request(BuildAction.Build, parameters));
+
+    // Stub: coloring comes with the facade work.
+    public void RequestDisplay(DisplayOptions display)
+    {
+    }
 
     public void RequestClear() => Enqueue(new Request(BuildAction.Clear, null));
 

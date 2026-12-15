@@ -20,6 +20,16 @@ public static class ParameterLimits
     public const double MinGridStep = 4;
     public const double MaxGridStep = 12;
 
+    public const double MaxTaperPercent = 60;
+    public const int MaxLedges = 5;
+    public const double MaxTwistPerFloor = 8;
+
+    public const double MinWindowStep = 1.5;
+    public const double MaxWindowStep = 6;
+
+    /// <summary>The narrowest part of the top floor must stay at least this wide (meters).</summary>
+    public const double MinTopWidth = 2;
+
     /// <summary>Tolerance for comparisons, meters.</summary>
     public const double Tolerance = 1e-6;
 }

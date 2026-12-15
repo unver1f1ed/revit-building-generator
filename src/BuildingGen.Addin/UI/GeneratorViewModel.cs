@@ -263,7 +263,7 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
         _liveTimer.Stop();
         if (HasErrors)
             return;
-        Send(() => _service.RequestBuild(Parameters));
+        Send(() => _service.RequestBuild(Parameters, DisplayOptions.Plain));
     }
 
     private void Clear()

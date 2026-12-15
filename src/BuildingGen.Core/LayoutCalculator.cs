@@ -36,7 +36,15 @@ public static class LayoutCalculator
         }
 
         var floorArea = Area(parameters);
-        return new BuildingLayout(outline, elevations, axes, columns, floorArea, floorArea * parameters.Floors);
+        // Stub: straight building with solid walls. Taper, ledges, twist, facade and use come next.
+        var walls = outline.Select((start, i) =>
+            new WallSegment(start, outline[(i + 1) % outline.Length], WallFill.Solid, [])).ToList();
+        var floors = elevations.Select(z =>
+            new FloorPlan(z, parameters.FloorHeight, outline, walls, columns, floorArea, FloorUse.Office)).ToList();
+        return new BuildingLayout(outline, elevations, axes, columns, floorArea, floorArea * parameters.Floors)
+        {
+            Floors = floors
+        };
     }
 
     /// <summary>Grid lines stick out of the outline by this much, meters.</summary>
