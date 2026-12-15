@@ -8,7 +8,13 @@ public sealed record ShapeOption(FootprintShape Shape, string Title);
 public sealed class GeneratorViewModel : NotifyObject, IDisposable
 {
     private readonly IBuildingService _service;
+    private const int LiveDelayMs = 500;
+
     private readonly BuildingParameters _defaults = new();
+    private readonly System.Windows.Threading.DispatcherTimer _liveTimer;
+    private int _suspend;
+    private bool _liveMode;
+    private Preset? _selectedPreset;
     private bool _disposed;
     private FootprintShape _shape;
     private IReadOnlyList<string> _validationErrors = [];
@@ -44,6 +50,9 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
         BuildCommand = new RelayCommand(Build, () => !HasErrors);
         ClearCommand = new RelayCommand(Clear);
 
+        _liveTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(LiveDelayMs) };
+        _liveTimer.Tick += OnLiveTick;
+
         _service.Completed += OnCompleted;
         Revalidate();
     }
@@ -72,6 +81,35 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
                 return;
             WingWidth.IsVisible = value != FootprintShape.Rectangle;
             OnParameterChanged();
+        }
+    }
+
+    public IReadOnlyList<Preset> PresetOptions => Presets.All;
+
+    /// <summary>Choosing a preset fills all fields. Editing a field afterwards clears the choice.</summary>
+    public Preset? SelectedPreset
+    {
+        get => _selectedPreset;
+        set
+        {
+            if (!Set(ref _selectedPreset, value) || value is null)
+                return;
+            ApplyPreset(value.Parameters);
+        }
+    }
+
+    /// <summary>When on, every parameter change rebuilds the model after a short pause.</summary>
+    public bool LiveMode
+    {
+        get => _liveMode;
+        set
+        {
+            if (!Set(ref _liveMode, value))
+                return;
+            if (value)
+                Build();
+            else
+                _liveTimer.Stop();
         }
     }
 
@@ -129,12 +167,59 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        _liveTimer.Stop();
+        _liveTimer.Tick -= OnLiveTick;
         _service.Completed -= OnCompleted;
     }
 
     private void OnParameterChanged()
     {
+        if (_suspend > 0)
+            return;
+        if (_selectedPreset is not null)
+        {
+            _selectedPreset = null;
+            Raise(nameof(SelectedPreset));
+        }
         Revalidate();
+        ScheduleLiveBuild();
+    }
+
+    private void ApplyPreset(BuildingParameters p)
+    {
+        _suspend++;
+        try
+        {
+            Floors.Value = p.Floors;
+            FloorHeight.Value = p.FloorHeight;
+            Shape = p.Shape;
+            Width.Value = p.Width;
+            Length.Value = p.Length;
+            WingWidth.Value = p.WingWidth;
+            GridStepX.Value = p.GridStepX;
+            GridStepY.Value = p.GridStepY;
+        }
+        finally
+        {
+            _suspend--;
+        }
+        Revalidate();
+        ScheduleLiveBuild();
+    }
+
+    /// <summary>Restarts the pause. The build runs once, after the last change.</summary>
+    private void ScheduleLiveBuild()
+    {
+        _liveTimer.Stop();
+        if (_liveMode && !HasErrors)
+            _liveTimer.Start();
+    }
+
+    private void OnLiveTick(object? sender, EventArgs e)
+    {
+        _liveTimer.Stop();
+        if (_liveMode && !HasErrors)
+            Build();
     }
 
     private void Revalidate()
@@ -145,6 +230,7 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
 
     private void Build()
     {
+        _liveTimer.Stop();
         if (HasErrors)
             return;
         IsBusy = true;
@@ -153,6 +239,7 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
 
     private void Clear()
     {
+        _liveTimer.Stop();
         IsBusy = true;
         _service.RequestClear();
     }

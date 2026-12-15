@@ -252,6 +252,29 @@
             </Setter>
         </Style>
 
+        <Style x:Key="SwitchBox" TargetType="CheckBox">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <StackPanel Orientation="Horizontal" Background="Transparent">
+                            <Border x:Name="Track" Width="46" Height="26" CornerRadius="13" Background="#AAB5C5">
+                                <Ellipse x:Name="Knob" Width="20" Height="20" Fill="White"
+                                         HorizontalAlignment="Left" Margin="3,0"/>
+                            </Border>
+                            <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="TileNumber" TargetType="TextBlock">
             <Setter Property="FontSize" Value="22"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
@@ -288,6 +311,29 @@
 
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="20,4,20,0">
             <StackPanel>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource CardTitle}" Text="ШАБЛОН"/>
+                        <Grid>
+                            <ComboBox ItemsSource="{Binding PresetOptions}" DisplayMemberPath="Name"
+                                      SelectedItem="{Binding SelectedPreset}" Padding="8,6"/>
+                            <TextBlock Text="Вибери готовий варіант" Margin="10,0,0,0" IsHitTestVisible="False"
+                                       VerticalAlignment="Center" Foreground="{StaticResource Muted}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SelectedPreset}" Value="{x:Null}">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
                         <TextBlock Style="{StaticResource CardTitle}" Text="ПОВЕРХИ"/>
@@ -335,11 +381,14 @@
 
         <Border Grid.Row="3" Background="White" BorderBrush="#E1E6EE" BorderThickness="0,1,0,0" Padding="20,14">
             <StackPanel>
-                <StackPanel Orientation="Horizontal">
-                    <Button Style="{StaticResource ActionButton}" Content="Побудувати" Command="{Binding BuildCommand}"/>
-                    <Button Style="{StaticResource QuietButton}" Content="Очистити" Margin="10,0,0,0"
+                <DockPanel LastChildFill="False">
+                    <CheckBox DockPanel.Dock="Right" Style="{StaticResource SwitchBox}" Content="Живий режим"
+                              IsChecked="{Binding LiveMode}" VerticalAlignment="Center"/>
+                    <Button DockPanel.Dock="Left" Style="{StaticResource ActionButton}" Content="Побудувати"
+                            Command="{Binding BuildCommand}"/>
+                    <Button DockPanel.Dock="Left" Style="{StaticResource QuietButton}" Content="Очистити" Margin="10,0,0,0"
                             Command="{Binding ClearCommand}"/>
-                </StackPanel>
+                </DockPanel>
 
                 <UniformGrid Rows="1" Margin="-3,14,-3,0">
                     <Border Style="{StaticResource Tile}">
