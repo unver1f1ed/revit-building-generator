@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>Building Generator</Name>
+    <Assembly>BuildingGen\BuildingGen.Addin.dll</Assembly>
+    <FullClassName>BuildingGen.Addin.App</FullClassName>
+    <AddInId>c9572764-05b3-4394-af2c-c2a145eb0231</AddInId>
+    <VendorId>AECGEN</VendorId>
+    <VendorDescription>Навчальний проєкт: генератор будівлі</VendorDescription>
+  </AddIn>
+</RevitAddIns>

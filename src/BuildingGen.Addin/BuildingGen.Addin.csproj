@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <!-- Version conflicts between Revit's own assemblies. Revit resolves them at run time. -->
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
+    <RevitProcessName>Revit.exe</RevitProcessName>
+    <AddinsDir>$(AppData)\Autodesk\Revit\Addins\$(RevitVersion)</AddinsDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BuildingGen.Core\BuildingGen.Core.csproj" />
+    <Reference Include="RevitAPI" HintPath="$(RevitInstallDir)\RevitAPI.dll" Private="false" />
+    <Reference Include="RevitAPIUI" HintPath="$(RevitInstallDir)\RevitAPIUI.dll" Private="false" />
+    <None Update="BuildingGen.addin" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="CheckRevit" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(RevitInstallDir)\RevitAPI.dll')"
+           Text="Revit $(RevitVersion) не знайдено в '$(RevitInstallDir)'. Зміни RevitVersion або RevitInstallDir у Directory.Build.props." />
+  </Target>
+
+  <!-- Revit locks the add-in DLLs while it runs, so deployment is skipped then. -->
+  <Target Name="DeployToRevit" AfterTargets="Build" Condition="'$(DeployAddin)' == 'true'">
+    <Exec Command="%25SystemRoot%25\System32\tasklist.exe /FI &quot;IMAGENAME eq $(RevitProcessName)&quot; /NH | %25SystemRoot%25\System32\find.exe /I &quot;$(RevitProcessName)&quot; &gt;nul"
+          IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" StandardOutputImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="RevitNotRunning" />
+    </Exec>
+    <ItemGroup>
+      <DeployFile Include="$(OutDir)BuildingGen.*.dll;$(OutDir)BuildingGen.*.pdb;$(OutDir)BuildingGen.Addin.deps.json" />
+    </ItemGroup>
+    <Copy Condition="'$(RevitNotRunning)' != '0'" SourceFiles="@(DeployFile)" DestinationFolder="$(AddinsDir)\BuildingGen" />
+    <Copy Condition="'$(RevitNotRunning)' != '0'" SourceFiles="BuildingGen.addin" DestinationFolder="$(AddinsDir)" />
+    <Message Condition="'$(RevitNotRunning)' != '0'" Importance="high" Text="Додаток скопійовано в $(AddinsDir)" />
+    <Message Condition="'$(RevitNotRunning)' == '0'" Importance="high" Text="УВАГА: Revit відкритий, додаток не скопійовано. Закрий Revit і збери ще раз." />
+  </Target>
+
+</Project>
