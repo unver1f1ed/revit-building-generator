@@ -340,6 +340,11 @@ internal static class FacadeBuilder
             outward[request.Wall.Id] = Outward(segment);
         }
 
+        if (items.Count == 0)
+        {
+            return 0;
+        }
+
         ICollection<ElementId> created;
         try
         {

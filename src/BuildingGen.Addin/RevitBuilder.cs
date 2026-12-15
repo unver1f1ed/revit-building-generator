@@ -140,6 +140,17 @@ internal static class RevitBuilder
         // Long level lines and template scope boxes would make the zoom too wide.
         Hide(BuiltInCategory.OST_Levels);
         Hide(BuiltInCategory.OST_VolumeOfInterest);
+        Hide(BuiltInCategory.OST_Grids);
+        Try(() => view.SetBackground(ViewDisplayBackground.CreateGradient(
+            new Color(190, 218, 243), new Color(245, 248, 252), new Color(226, 226, 220))));
+        Try(() =>
+        {
+            // Shadows may be read-only in this view: then they are skipped silently.
+            if (view.get_Parameter(BuiltInParameter.GRAPHIC_DISPLAY_OPTIONS_SHADOWS) is { IsReadOnly: false } shadows)
+            {
+                shadows.Set(1);
+            }
+        });
 
         void Hide(BuiltInCategory category) => Try(() =>
         {
