@@ -1,0 +1,184 @@
+using System.Globalization;
+using BuildingGen.Core;
+
+namespace BuildingGen.Addin.UI;
+
+public sealed record ShapeOption(FootprintShape Shape, string Title);
+
+public sealed class GeneratorViewModel : NotifyObject, IDisposable
+{
+    private readonly IBuildingService _service;
+    private readonly BuildingParameters _defaults = new();
+    private bool _disposed;
+    private FootprintShape _shape;
+    private IReadOnlyList<string> _validationErrors = [];
+    private bool _isBusy;
+    private bool _hasResult;
+    private string _floorsText = "-";
+    private string _areaText = "-";
+    private string _elementsText = "-";
+    private string _elapsedText = "-";
+    private string _statusText = "Задай параметри і натисни «Побудувати».";
+
+    public GeneratorViewModel(IBuildingService service)
+    {
+        _service = service;
+        _shape = _defaults.Shape;
+
+        Floors = new NumberField("Поверхів", "", ParameterLimits.MinFloors, ParameterLimits.MaxFloors, 1, 0,
+            _defaults.Floors, isEditable: false);
+        FloorHeight = new NumberField("Висота поверху", "м", ParameterLimits.MinFloorHeight, ParameterLimits.MaxFloorHeight,
+            0.1, 1, _defaults.FloorHeight);
+        Width = new NumberField("Ширина (X)", "м", ParameterLimits.MinSize, ParameterLimits.MaxSize, 1, 1, _defaults.Width);
+        Length = new NumberField("Довжина (Y)", "м", ParameterLimits.MinSize, ParameterLimits.MaxSize, 1, 1, _defaults.Length);
+        WingWidth = new NumberField("Ширина крила", "м", ParameterLimits.MinWingWidth, 30, 1, 1, _defaults.WingWidth);
+        GridStepX = new NumberField("Крок колон по X", "м", ParameterLimits.MinGridStep, ParameterLimits.MaxGridStep,
+            0.5, 1, _defaults.GridStepX);
+        GridStepY = new NumberField("Крок колон по Y", "м", ParameterLimits.MinGridStep, ParameterLimits.MaxGridStep,
+            0.5, 1, _defaults.GridStepY);
+        WingWidth.IsVisible = false;
+
+        foreach (var field in Fields)
+            field.Changed += OnParameterChanged;
+
+        BuildCommand = new RelayCommand(Build, () => !HasErrors);
+        ClearCommand = new RelayCommand(Clear);
+
+        _service.Completed += OnCompleted;
+        Revalidate();
+    }
+
+    public NumberField Floors { get; }
+    public NumberField FloorHeight { get; }
+    public NumberField Width { get; }
+    public NumberField Length { get; }
+    public NumberField WingWidth { get; }
+    public NumberField GridStepX { get; }
+    public NumberField GridStepY { get; }
+
+    public IReadOnlyList<ShapeOption> ShapeOptions { get; } =
+    [
+        new(FootprintShape.Rectangle, "Прямокутник"),
+        new(FootprintShape.L, "L-подібна"),
+        new(FootprintShape.U, "U-подібна"),
+    ];
+
+    public FootprintShape Shape
+    {
+        get => _shape;
+        set
+        {
+            if (!Set(ref _shape, value))
+                return;
+            WingWidth.IsVisible = value != FootprintShape.Rectangle;
+            OnParameterChanged();
+        }
+    }
+
+    public RelayCommand BuildCommand { get; }
+    public RelayCommand ClearCommand { get; }
+
+    public IReadOnlyList<string> ValidationErrors
+    {
+        get => _validationErrors;
+        private set
+        {
+            _validationErrors = value;
+            Raise();
+            Raise(nameof(HasErrors));
+        }
+    }
+
+    public bool HasErrors => _validationErrors.Count > 0;
+
+    public bool IsBusy
+    {
+        get => _isBusy;
+        private set => Set(ref _isBusy, value);
+    }
+
+    public bool HasResult
+    {
+        get => _hasResult;
+        private set => Set(ref _hasResult, value);
+    }
+
+    public string FloorsText { get => _floorsText; private set => Set(ref _floorsText, value); }
+    public string AreaText { get => _areaText; private set => Set(ref _areaText, value); }
+    public string ElementsText { get => _elementsText; private set => Set(ref _elementsText, value); }
+    public string ElapsedText { get => _elapsedText; private set => Set(ref _elapsedText, value); }
+    public string StatusText { get => _statusText; private set => Set(ref _statusText, value); }
+
+    /// <summary>Current input as parameters. May be invalid, see <see cref="ValidationErrors"/>.</summary>
+    public BuildingParameters Parameters => new()
+    {
+        Floors = (int)Math.Round(Floors.Value),
+        FloorHeight = FloorHeight.Value,
+        Shape = _shape,
+        Width = Width.Value,
+        Length = Length.Value,
+        WingWidth = WingWidth.Value,
+        GridStepX = GridStepX.Value,
+        GridStepY = GridStepY.Value,
+    };
+
+    private IEnumerable<NumberField> Fields => [Floors, FloorHeight, Width, Length, WingWidth, GridStepX, GridStepY];
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _service.Completed -= OnCompleted;
+    }
+
+    private void OnParameterChanged()
+    {
+        Revalidate();
+    }
+
+    private void Revalidate()
+    {
+        ValidationErrors = ParameterValidator.Validate(Parameters);
+        BuildCommand.RaiseCanExecuteChanged();
+    }
+
+    private void Build()
+    {
+        if (HasErrors)
+            return;
+        IsBusy = true;
+        _service.RequestBuild(Parameters);
+    }
+
+    private void Clear()
+    {
+        IsBusy = true;
+        _service.RequestClear();
+    }
+
+    private void OnCompleted(BuildResult result)
+    {
+        if (_disposed)
+            return;
+        IsBusy = false;
+        if (result.Action == BuildAction.Clear)
+        {
+            FloorsText = "0";
+            AreaText = "0 м²";
+            ElementsText = "0";
+            StatusText = $"Будівлю очищено, видалено елементів: {result.ElementCount}.";
+        }
+        else
+        {
+            FloorsText = result.Floors.ToString(CultureInfo.InvariantCulture);
+            AreaText = result.TotalArea.ToString("N0", Uk) + " м²";
+            ElementsText = result.ElementCount.ToString(CultureInfo.InvariantCulture);
+            StatusText = "Будівлю побудовано.";
+        }
+        ElapsedText = result.ElapsedMs.ToString(CultureInfo.InvariantCulture) + " мс";
+        HasResult = true;
+    }
+
+    private static readonly CultureInfo Uk = CultureInfo.GetCultureInfo("uk-UA");
+}
