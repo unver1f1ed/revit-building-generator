@@ -18,6 +18,8 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
     private bool _disposed;
     private FootprintShape _shape;
     private IReadOnlyList<string> _validationErrors = [];
+    private string? _buildError;
+    private IReadOnlyList<string> _warnings = [];
     private bool _isBusy;
     private bool _hasResult;
     private string _floorsText = "-";
@@ -129,6 +131,34 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
 
     public bool HasErrors => _validationErrors.Count > 0;
 
+    /// <summary>Error text from the last request, null when it succeeded.</summary>
+    public string? BuildError
+    {
+        get => _buildError;
+        private set
+        {
+            if (!Set(ref _buildError, value))
+                return;
+            Raise(nameof(HasBuildError));
+        }
+    }
+
+    public bool HasBuildError => _buildError is not null;
+
+    /// <summary>Notes from the last request, for example skipped columns.</summary>
+    public IReadOnlyList<string> Warnings
+    {
+        get => _warnings;
+        private set
+        {
+            _warnings = value;
+            Raise();
+            Raise(nameof(HasWarnings));
+        }
+    }
+
+    public bool HasWarnings => _warnings.Count > 0;
+
     public bool IsBusy
     {
         get => _isBusy;
@@ -233,15 +263,27 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
         _liveTimer.Stop();
         if (HasErrors)
             return;
-        IsBusy = true;
-        _service.RequestBuild(Parameters);
+        Send(() => _service.RequestBuild(Parameters));
     }
 
     private void Clear()
     {
         _liveTimer.Stop();
+        Send(_service.RequestClear);
+    }
+
+    private void Send(Action request)
+    {
         IsBusy = true;
-        _service.RequestClear();
+        try
+        {
+            request();
+        }
+        catch (Exception ex)
+        {
+            IsBusy = false;
+            BuildError = "Не вдалося надіслати запит у Revit: " + ex.Message;
+        }
     }
 
     private void OnCompleted(BuildResult result)
@@ -249,6 +291,16 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
         if (_disposed)
             return;
         IsBusy = false;
+        BuildError = result.Error;
+        Warnings = result.Warnings ?? [];
+        if (result.Error is not null)
+        {
+            StatusText = result.Action == BuildAction.Clear
+                ? "Очищення не виконано."
+                : "Будівлю не побудовано. Попередня модель лишилась без змін.";
+            return;
+        }
+
         if (result.Action == BuildAction.Clear)
         {
             FloorsText = "0";

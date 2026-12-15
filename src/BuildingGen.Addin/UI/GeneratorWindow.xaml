@@ -365,7 +365,8 @@
             </StackPanel>
         </ScrollViewer>
 
-        <StackPanel Grid.Row="2" Margin="20,4,20,0" x:Name="Messages">
+        <ScrollViewer Grid.Row="2" Margin="20,4,20,0" MaxHeight="190" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
                 <Border Background="{StaticResource DangerBack}" CornerRadius="10" Padding="16,10" Margin="0,0,0,8"
                         Visibility="{Binding HasErrors, Converter={StaticResource BoolToVisibility}}">
                     <ItemsControl ItemsSource="{Binding ValidationErrors}">
@@ -377,7 +378,29 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </Border>
-        </StackPanel>
+
+                <Border Background="{StaticResource DangerBack}" CornerRadius="10" Padding="16,10" Margin="0,0,0,8"
+                        Visibility="{Binding HasBuildError, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel>
+                        <TextBlock Text="Помилка Revit" FontWeight="SemiBold" Foreground="{StaticResource Danger}"/>
+                        <TextBlock Text="{Binding BuildError}" TextWrapping="Wrap" Margin="0,4,0,0"
+                                   Foreground="{StaticResource Danger}"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource WarnBack}" CornerRadius="10" Padding="16,10" Margin="0,0,0,8"
+                        Visibility="{Binding HasWarnings, Converter={StaticResource BoolToVisibility}}">
+                    <ItemsControl ItemsSource="{Binding Warnings}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding StringFormat='• {0}'}" TextWrapping="Wrap"
+                                           Foreground="{StaticResource Warn}" Margin="0,2"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
 
         <Border Grid.Row="3" Background="White" BorderBrush="#E1E6EE" BorderThickness="0,1,0,0" Padding="20,14">
             <StackPanel>
