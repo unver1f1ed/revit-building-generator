@@ -1,10 +1,12 @@
 <Project>
-  <!-- Change RevitVersion here. Revit 2025/2026 run on .NET 8, Revit 2027 on .NET 10. -->
+  <!-- Change RevitVersion here. The target .NET is read from the installed Revit, because
+       Revit 2026 moved from .NET 8 to .NET 10 in an update. -->
   <PropertyGroup>
     <RevitVersion Condition="'$(RevitVersion)' == ''">2026</RevitVersion>
     <RevitInstallDir Condition="'$(RevitInstallDir)' == ''">$(ProgramW6432)\Autodesk\Revit $(RevitVersion)</RevitInstallDir>
+    <RevitRuntimeConfig>$(RevitInstallDir)\RevitAPI.runtimeconfig.json</RevitRuntimeConfig>
     <TargetFramework>net8.0-windows</TargetFramework>
-    <TargetFramework Condition="'$(RevitVersion)' == '2027'">net10.0-windows</TargetFramework>
+    <TargetFramework Condition="Exists('$(RevitRuntimeConfig)') And $([System.IO.File]::ReadAllText('$(RevitRuntimeConfig)').Contains('net10.0'))">net10.0-windows</TargetFramework>
     <!-- Pass -p:DeployAddin=false to build without copying into the Revit add-ins folder. -->
     <DeployAddin Condition="'$(DeployAddin)' == ''">true</DeployAddin>
   </PropertyGroup>
