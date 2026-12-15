@@ -27,7 +27,7 @@ internal static class RevitBuilder
             BuiltInParameter.SCHEDULE_BASE_LEVEL_OFFSET_PARAM, BuiltInParameter.SCHEDULE_TOP_LEVEL_OFFSET_PARAM)
     ];
 
-    public static BuildOutcome Build(UIDocument uiDoc, BuildingParameters p, BuildingLayout layout)
+    public static BuildOutcome Build(UIDocument uiDoc, BuildingParameters p, BuildingLayout layout, DisplayOptions display)
     {
         var doc = uiDoc.Document;
         var warnings = new List<string>();
@@ -35,13 +35,32 @@ internal static class RevitBuilder
         var count = 0;
         ElementId viewId = ElementId.InvalidElementId;
 
+        IReadOnlyList<IReadOnlyList<Rgb>>? colors = null;
+        try
+        {
+            colors = Coloring.Palette(layout, display);
+        }
+        catch (Exception ex)
+        {
+            warnings.Add("Кольори не застосовано: " + ex.Message);
+        }
+
         InGroup(doc, "Генератор будівлі: побудова", () =>
         {
             InTransaction(doc, "Видалення попередньої будівлі", () => DeleteGenerated(doc, false));
             InTransaction(doc, "Побудова будівлі", () => count = Create(doc, p, layout, warnings, walls));
             InTransaction(doc, "Вид GEN 3D", () => viewId = EnsureView(doc));
+            if (colors is not null)
+            {
+                // Inside the group, so one undo step removes the building together with its colors.
+                var record = new BuildRecord(doc.CreationGUID, layout, walls, viewId);
+                InTransaction(doc, "Кольори GEN 3D", () => Coloring.Apply(doc, (View)doc.GetElement(viewId), record, colors));
+            }
+
             return 0;
         });
+
+        Coloring.Remember(doc, layout, walls, viewId);
 
         // The active view can change only when no transaction is open, so this runs after the group is closed.
         try
@@ -56,13 +75,28 @@ internal static class RevitBuilder
         return new BuildOutcome(count, warnings, walls);
     }
 
-    public static int Clear(Document doc) =>
-        InGroup(doc, "Генератор будівлі: очищення", () =>
+    public static int Clear(Document doc)
+    {
+        var count = InGroup(doc, "Генератор будівлі: очищення", () =>
         {
-            var count = 0;
-            InTransaction(doc, "Видалення будівлі", () => count = DeleteGenerated(doc, true));
-            return count;
+            var deleted = 0;
+            InTransaction(doc, "Видалення будівлі", () => deleted = DeleteGenerated(doc, true));
+            return deleted;
         });
+        Coloring.Forget();
+        return count;
+    }
+
+    /// <summary>Recolors the last build in GEN 3D. A separate undo step. Does not switch or zoom the view.</summary>
+    public static int Recolor(Document doc, DisplayOptions display)
+    {
+        var record = Coloring.Require(doc);
+        var colors = Coloring.Palette(record.Layout, display);
+        var count = 0;
+        InTransaction(doc, "Кольори GEN 3D",
+            () => count = Coloring.Apply(doc, (View)doc.GetElement(record.ViewId), record, colors));
+        return count;
+    }
 
     private static ElementId EnsureView(Document doc)
     {
