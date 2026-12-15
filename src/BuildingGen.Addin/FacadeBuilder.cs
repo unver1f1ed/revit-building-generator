@@ -247,9 +247,11 @@ internal static class FacadeBuilder
         Pick(doc, BuiltInCategory.OST_Windows, (symbol, width, height) =>
         {
             var score = width > 0 ? Math.Abs(width - WindowWidthTarget) : 5;
-            if (width > p.WindowStep - 0.6)
+            // A window must be narrower than the step. When none is, the narrowest wins.
+            var limit = p.WindowStep - 0.6;
+            if (width > limit)
             {
-                score += 3;
+                score += 3 + (width - limit);
             }
 
             if (height > 0 && WindowSill + height > p.FloorHeight - 0.2)
