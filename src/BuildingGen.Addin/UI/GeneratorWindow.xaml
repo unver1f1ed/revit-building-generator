@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:BuildingGen.Addin.UI"
         Title="Генератор будівлі"
-        Width="560" Height="860" MinWidth="480" MinHeight="560"
-        FontFamily="Segoe UI" FontSize="15"
+        Width="520" Height="700" MinWidth="460" MinHeight="420"
+        FontFamily="Segoe UI" FontSize="14"
         Background="#F3F5F8" Foreground="#1B2430"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
 
@@ -64,7 +64,7 @@
         </Style>
 
         <Style x:Key="FlatSlider" TargetType="Slider">
-            <Setter Property="Height" Value="26"/>
+            <Setter Property="Height" Value="22"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Slider">
@@ -84,24 +84,18 @@
             </Setter>
         </Style>
 
-        <Style x:Key="CardTitle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
-            <Setter Property="Margin" Value="0,0,0,6"/>
-        </Style>
 
         <Style x:Key="Card" TargetType="Border">
             <Setter Property="Background" Value="White"/>
             <Setter Property="BorderBrush" Value="#E1E6EE"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="10"/>
-            <Setter Property="Padding" Value="16,12"/>
-            <Setter Property="Margin" Value="0,0,0,12"/>
+            <Setter Property="Padding" Value="14,6"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
         </Style>
 
         <Style x:Key="NumberBox" TargetType="TextBox">
-            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="Padding" Value="6,2"/>
             <Setter Property="MinWidth" Value="72"/>
             <Setter Property="HorizontalContentAlignment" Value="Right"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
@@ -120,7 +114,7 @@
         <Style x:Key="ReadOnlyNumber" TargetType="TextBlock">
             <Setter Property="Visibility" Value="Collapsed"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="FontSize" Value="18"/>
+            <Setter Property="FontSize" Value="16"/>
             <Setter Property="HorizontalAlignment" Value="Right"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="Margin" Value="0,0,6,0"/>
@@ -132,7 +126,7 @@
         </Style>
 
         <DataTemplate x:Key="FieldRow" DataType="{x:Type ui:NumberField}">
-            <Grid Margin="0,5">
+            <Grid Margin="0,3">
                 <Grid.Style>
                     <Style TargetType="Grid">
                         <Style.Triggers>
@@ -143,7 +137,7 @@
                     </Style>
                 </Grid.Style>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="150"/>
+                    <ColumnDefinition Width="140"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="80"/>
                     <ColumnDefinition Width="28"/>
@@ -170,7 +164,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="Box" Margin="2" Padding="8,8" CornerRadius="8"
+                        <Border x:Name="Box" Margin="2" Padding="6,5" CornerRadius="8"
                                 Background="#EEF2F8" BorderBrush="Transparent" BorderThickness="1">
                             <ContentPresenter HorizontalAlignment="Center" TextElement.FontWeight="SemiBold"/>
                         </Border>
@@ -205,7 +199,7 @@
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="Background" Value="{StaticResource Accent}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Padding" Value="22,10"/>
+            <Setter Property="Padding" Value="20,7"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -276,17 +270,17 @@
         </Style>
 
         <Style x:Key="TileNumber" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="22"/>
+            <Setter Property="FontSize" Value="18"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
         </Style>
         <Style x:Key="TileLabel" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontSize" Value="11"/>
             <Setter Property="Foreground" Value="{StaticResource Muted}"/>
         </Style>
         <Style x:Key="Tile" TargetType="Border">
             <Setter Property="Background" Value="#EEF2F8"/>
             <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="Padding" Value="10,4"/>
             <Setter Property="Margin" Value="3,0"/>
         </Style>
     </Window.Resources>
@@ -299,21 +293,19 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0" Margin="20,16,20,8">
-            <TextBlock Text="Генератор будівлі" FontSize="24" FontWeight="SemiBold"/>
-            <TextBlock Text="Параметри будівлі, модель будується в Revit" Foreground="{StaticResource Muted}"/>
-            <Border Height="4" Margin="0,10,0,0">
+        <StackPanel Grid.Row="0" Margin="16,10,16,6">
+            <TextBlock Text="Генератор будівлі" FontSize="20" FontWeight="SemiBold"/>
+            <Border Height="3" Margin="0,6,0,0">
                 <ProgressBar IsIndeterminate="True" BorderThickness="0" Background="#E1E6EE"
                              Foreground="{StaticResource Accent}"
                              Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}"/>
             </Border>
         </StackPanel>
 
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="20,4,20,0">
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="16,2,16,0">
             <StackPanel>
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource CardTitle}" Text="ШАБЛОН"/>
                         <Grid>
                             <ComboBox ItemsSource="{Binding PresetOptions}" DisplayMemberPath="Name"
                                       SelectedItem="{Binding SelectedPreset}" Padding="8,6"/>
@@ -336,7 +328,6 @@
 
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource CardTitle}" Text="ПОВЕРХИ"/>
                         <ContentControl Content="{Binding Floors}" ContentTemplate="{StaticResource FieldRow}"/>
                         <ContentControl Content="{Binding FloorHeight}" ContentTemplate="{StaticResource FieldRow}"/>
                     </StackPanel>
@@ -344,8 +335,7 @@
 
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource CardTitle}" Text="КОНТУР"/>
-                        <ListBox Style="{StaticResource ShapeList}" Margin="-2,0,-2,6"
+                        <ListBox Style="{StaticResource ShapeList}" Margin="-2,0,-2,3"
                                  ItemsSource="{Binding ShapeOptions}" DisplayMemberPath="Title"
                                  SelectedValuePath="Shape" SelectedValue="{Binding Shape}"/>
                         <ContentControl Content="{Binding Width}" ContentTemplate="{StaticResource FieldRow}"/>
@@ -356,7 +346,6 @@
 
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource CardTitle}" Text="КОЛОНИ"/>
                         <ContentControl Content="{Binding GridStepX}" ContentTemplate="{StaticResource FieldRow}"/>
                         <ContentControl Content="{Binding GridStepY}" ContentTemplate="{StaticResource FieldRow}"/>
                     </StackPanel>
@@ -365,9 +354,9 @@
             </StackPanel>
         </ScrollViewer>
 
-        <ScrollViewer Grid.Row="2" Margin="20,4,20,0" MaxHeight="190" VerticalScrollBarVisibility="Auto">
+        <ScrollViewer Grid.Row="2" Margin="16,4,16,0" MaxHeight="130" VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <Border Background="{StaticResource DangerBack}" CornerRadius="10" Padding="16,10" Margin="0,0,0,8"
+                <Border Background="{StaticResource DangerBack}" CornerRadius="10" Padding="12,6" Margin="0,0,0,6"
                         Visibility="{Binding HasErrors, Converter={StaticResource BoolToVisibility}}">
                     <ItemsControl ItemsSource="{Binding ValidationErrors}">
                         <ItemsControl.ItemTemplate>
@@ -379,7 +368,7 @@
                     </ItemsControl>
                 </Border>
 
-                <Border Background="{StaticResource DangerBack}" CornerRadius="10" Padding="16,10" Margin="0,0,0,8"
+                <Border Background="{StaticResource DangerBack}" CornerRadius="10" Padding="12,6" Margin="0,0,0,6"
                         Visibility="{Binding HasBuildError, Converter={StaticResource BoolToVisibility}}">
                     <StackPanel>
                         <TextBlock Text="Помилка Revit" FontWeight="SemiBold" Foreground="{StaticResource Danger}"/>
@@ -388,7 +377,7 @@
                     </StackPanel>
                 </Border>
 
-                <Border Background="{StaticResource WarnBack}" CornerRadius="10" Padding="16,10" Margin="0,0,0,8"
+                <Border Background="{StaticResource WarnBack}" CornerRadius="10" Padding="12,6" Margin="0,0,0,6"
                         Visibility="{Binding HasWarnings, Converter={StaticResource BoolToVisibility}}">
                     <ItemsControl ItemsSource="{Binding Warnings}">
                         <ItemsControl.ItemTemplate>
@@ -402,7 +391,7 @@
             </StackPanel>
         </ScrollViewer>
 
-        <Border Grid.Row="3" Background="White" BorderBrush="#E1E6EE" BorderThickness="0,1,0,0" Padding="20,14">
+        <Border Grid.Row="3" Background="White" BorderBrush="#E1E6EE" BorderThickness="0,1,0,0" Padding="16,10">
             <StackPanel>
                 <DockPanel LastChildFill="False">
                     <CheckBox DockPanel.Dock="Right" Style="{StaticResource SwitchBox}" Content="Живий режим"
@@ -413,7 +402,7 @@
                             Command="{Binding ClearCommand}"/>
                 </DockPanel>
 
-                <UniformGrid Rows="1" Margin="-3,14,-3,0">
+                <UniformGrid Rows="1" Margin="-3,8,-3,0">
                     <Border Style="{StaticResource Tile}">
                         <StackPanel>
                             <TextBlock Style="{StaticResource TileNumber}" Text="{Binding FloorsText}"/>
@@ -440,7 +429,7 @@
                     </Border>
                 </UniformGrid>
 
-                <TextBlock Margin="0,10,0,0" Text="{Binding StatusText}" TextWrapping="Wrap"
+                <TextBlock Margin="0,6,0,0" FontSize="12" Text="{Binding StatusText}" TextWrapping="Wrap"
                            Foreground="{StaticResource Muted}"/>
             </StackPanel>
         </Border>
