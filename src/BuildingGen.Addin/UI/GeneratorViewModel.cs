@@ -5,7 +5,11 @@ namespace BuildingGen.Addin.UI;
 
 public sealed record ShapeOption(FootprintShape Shape, string Title);
 
-public sealed class GeneratorViewModel : NotifyObject, IDisposable
+public sealed record FacadeOption(FacadeStyle Style, string Title);
+
+public sealed record UseOption(BuildingUse Use, string Title);
+
+public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
 {
     private readonly IBuildingService _service;
     private const int LiveDelayMs = 500;
@@ -17,6 +21,9 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
     private Preset? _selectedPreset;
     private bool _disposed;
     private FootprintShape _shape;
+    private FacadeStyle _facade;
+    private BuildingUse _use;
+    private BuildingParameters? _lastRequested;
     private IReadOnlyList<string> _validationErrors = [];
     private string? _buildError;
     private IReadOnlyList<string> _warnings = [];
@@ -32,6 +39,8 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
     {
         _service = service;
         _shape = _defaults.Shape;
+        _facade = _defaults.Facade;
+        _use = _defaults.Use;
 
         Floors = new NumberField("Поверхів", "", ParameterLimits.MinFloors, ParameterLimits.MaxFloors, 1, 0,
             _defaults.Floors, isEditable: false);
@@ -46,6 +55,14 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
             0.5, 1, _defaults.GridStepY);
         WingWidth.IsVisible = false;
 
+        TaperPercent = new NumberField("Звуження", "%", 0, ParameterLimits.MaxTaperPercent, 1, 0, _defaults.TaperPercent);
+        Ledges = new NumberField("Уступи", "", 0, ParameterLimits.MaxLedges, 1, 0, _defaults.Ledges, isEditable: false);
+        TwistPerFloor = new NumberField("Поворот поверху", "°", 0, ParameterLimits.MaxTwistPerFloor, 0.5, 1,
+            _defaults.TwistPerFloor);
+        WindowStep = new NumberField("Крок вікон", "м", ParameterLimits.MinWindowStep, ParameterLimits.MaxWindowStep,
+            0.5, 1, _defaults.WindowStep);
+        WindowStep.IsVisible = FacadeUsesWindows(_facade);
+
         foreach (var field in Fields)
             field.Changed += OnParameterChanged;
 
@@ -54,6 +71,9 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
 
         _liveTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(LiveDelayMs) };
         _liveTimer.Tick += OnLiveTick;
+
+        InitializeDisplay();
+        InitializeVariants();
 
         _service.Completed += OnCompleted;
         Revalidate();
@@ -66,6 +86,49 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
     public NumberField WingWidth { get; }
     public NumberField GridStepX { get; }
     public NumberField GridStepY { get; }
+    public NumberField TaperPercent { get; }
+    public NumberField Ledges { get; }
+    public NumberField TwistPerFloor { get; }
+    public NumberField WindowStep { get; }
+
+    public IReadOnlyList<FacadeOption> FacadeOptions { get; } =
+    [
+        new(FacadeStyle.Solid, "Глухий"),
+        new(FacadeStyle.Windows, "Вікна"),
+        new(FacadeStyle.Glass, "Скло"),
+        new(FacadeStyle.Mixed, "Змішаний"),
+    ];
+
+    public IReadOnlyList<UseOption> UseOptions { get; } =
+    [
+        new(BuildingUse.Office, "Офіс"),
+        new(BuildingUse.Residential, "Житло"),
+        new(BuildingUse.Mixed, "Змішане"),
+    ];
+
+    public FacadeStyle Facade
+    {
+        get => _facade;
+        set
+        {
+            if (!Set(ref _facade, value))
+                return;
+            WindowStep.IsVisible = FacadeUsesWindows(value);
+            OnParameterChanged();
+        }
+    }
+
+    public BuildingUse Use
+    {
+        get => _use;
+        set
+        {
+            if (Set(ref _use, value))
+                OnParameterChanged();
+        }
+    }
+
+    private static bool FacadeUsesWindows(FacadeStyle style) => style is FacadeStyle.Windows or FacadeStyle.Mixed;
 
     public IReadOnlyList<ShapeOption> ShapeOptions { get; } =
     [
@@ -96,7 +159,9 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
         {
             if (!Set(ref _selectedPreset, value) || value is null)
                 return;
-            ApplyPreset(value.Parameters);
+            ApplyParameters(value.Parameters);
+            Revalidate();
+            ScheduleLiveBuild();
         }
     }
 
@@ -188,9 +253,16 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
         WingWidth = WingWidth.Value,
         GridStepX = GridStepX.Value,
         GridStepY = GridStepY.Value,
+        TaperPercent = TaperPercent.Value,
+        Ledges = (int)Math.Round(Ledges.Value),
+        TwistPerFloor = TwistPerFloor.Value,
+        Facade = _facade,
+        WindowStep = WindowStep.Value,
+        Use = _use,
     };
 
-    private IEnumerable<NumberField> Fields => [Floors, FloorHeight, Width, Length, WingWidth, GridStepX, GridStepY];
+    private IEnumerable<NumberField> Fields =>
+        [Floors, FloorHeight, Width, Length, WingWidth, GridStepX, GridStepY, TaperPercent, Ledges, TwistPerFloor, WindowStep];
 
     public void Dispose()
     {
@@ -199,6 +271,7 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
         _disposed = true;
         _liveTimer.Stop();
         _liveTimer.Tick -= OnLiveTick;
+        DisposeDisplay();
         _service.Completed -= OnCompleted;
     }
 
@@ -215,7 +288,8 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
         ScheduleLiveBuild();
     }
 
-    private void ApplyPreset(BuildingParameters p)
+    /// <summary>Fills every input at once. Raises no change handling until all fields are set.</summary>
+    private void ApplyParameters(BuildingParameters p)
     {
         _suspend++;
         try
@@ -228,13 +302,17 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
             WingWidth.Value = p.WingWidth;
             GridStepX.Value = p.GridStepX;
             GridStepY.Value = p.GridStepY;
+            TaperPercent.Value = p.TaperPercent;
+            Ledges.Value = p.Ledges;
+            TwistPerFloor.Value = p.TwistPerFloor;
+            Facade = p.Facade;
+            WindowStep.Value = p.WindowStep;
+            Use = p.Use;
         }
         finally
         {
             _suspend--;
         }
-        Revalidate();
-        ScheduleLiveBuild();
     }
 
     /// <summary>Restarts the pause. The build runs once, after the last change.</summary>
@@ -261,9 +339,13 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
     private void Build()
     {
         _liveTimer.Stop();
+        _displayTimer.Stop();
         if (HasErrors)
             return;
-        Send(() => _service.RequestBuild(Parameters, DisplayOptions.Plain));
+        var parameters = Parameters;
+        var display = CurrentDisplay;
+        _lastRequested = parameters;
+        Send(() => _service.RequestBuild(parameters, display));
     }
 
     private void Clear()
@@ -291,6 +373,17 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
         if (_disposed)
             return;
         IsBusy = false;
+
+        // Recoloring answers carry no floors or area and must not touch the build notes.
+        if (result.Action == BuildAction.Display)
+        {
+            if (result.Error is not null)
+                BuildError = result.Error;
+            else
+                StatusText = "Кольори оновлено.";
+            return;
+        }
+
         BuildError = result.Error;
         Warnings = result.Warnings ?? [];
         if (result.Error is not null)
@@ -307,6 +400,7 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
             AreaText = "0 м²";
             ElementsText = "0";
             StatusText = $"Будівлю очищено, видалено елементів: {result.ElementCount}.";
+            OnModelCleared();
         }
         else
         {
@@ -314,10 +408,11 @@ public sealed class GeneratorViewModel : NotifyObject, IDisposable
             AreaText = result.TotalArea.ToString("N0", Uk) + " м²";
             ElementsText = result.ElementCount.ToString(CultureInfo.InvariantCulture);
             StatusText = "Будівлю побудовано.";
+            OnModelBuilt(_lastRequested);
         }
         ElapsedText = result.ElapsedMs.ToString(CultureInfo.InvariantCulture) + " мс";
         HasResult = true;
     }
 
-    private static readonly CultureInfo Uk = CultureInfo.GetCultureInfo("uk-UA");
+    internal static readonly CultureInfo Uk = CultureInfo.GetCultureInfo("uk-UA");
 }

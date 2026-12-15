@@ -3,7 +3,7 @@ using static BuildingGen.Core.Tests.TestHelpers;
 
 namespace BuildingGen.Core.Tests;
 
-public class FloorPlanTests
+public class FloorPlanTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     private static BuildingLayout Calc(BuildingParameters p) => LayoutCalculator.Calculate(p);
 
@@ -415,5 +415,24 @@ public class FloorPlanTests
         Assert.Equal(floors - 1 - offices, uses.Count(u => u == FloorUse.Residential));
         // retail, then offices, then apartments
         Assert.Equal(uses.OrderBy(u => (int)u == 0 ? 0 : (int)u == 1 ? 1 : 2), uses);
+    }
+
+    [Fact]
+    public void Calculate_is_fast_for_the_largest_building()
+    {
+        var p = UShape(80, 80, 20, 4) with
+        {
+            Floors = 30, GridStepX = 4, GridStepY = 4, TaperPercent = 30, TwistPerFloor = 5,
+            Facade = FacadeStyle.Mixed, Use = BuildingUse.Mixed, WindowStep = 1.5
+        };
+        Calc(p); // warm up
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < 10; i++)
+            Calc(p);
+        watch.Stop();
+
+        output.WriteLine($"Calculate, 30 floors, 80 x 80 U, twisted: {watch.ElapsedMilliseconds / 10.0:0.0} ms");
+        Assert.True(watch.ElapsedMilliseconds / 10.0 < 100);
     }
 }

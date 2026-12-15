@@ -90,8 +90,8 @@
             <Setter Property="BorderBrush" Value="#E1E6EE"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="10"/>
-            <Setter Property="Padding" Value="14,6"/>
-            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="Padding" Value="14,4"/>
+            <Setter Property="Margin" Value="0,0,0,6"/>
         </Style>
 
         <Style x:Key="NumberBox" TargetType="TextBox">
@@ -126,7 +126,7 @@
         </Style>
 
         <DataTemplate x:Key="FieldRow" DataType="{x:Type ui:NumberField}">
-            <Grid Margin="0,3">
+            <Grid Margin="0,2">
                 <Grid.Style>
                     <Style TargetType="Grid">
                         <Style.Triggers>
@@ -182,7 +182,7 @@
             </Setter>
         </Style>
 
-        <Style x:Key="ShapeList" TargetType="ListBox">
+        <Style x:Key="Segmented" TargetType="ListBox">
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="ItemContainerStyle" Value="{StaticResource ShapeItem}"/>
@@ -280,9 +280,104 @@
         <Style x:Key="Tile" TargetType="Border">
             <Setter Property="Background" Value="#EEF2F8"/>
             <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="Padding" Value="10,4"/>
+            <Setter Property="Padding" Value="10,3"/>
             <Setter Property="Margin" Value="3,0"/>
         </Style>
+
+        <Style x:Key="TabItemStyle" TargetType="TabItem">
+            <Setter Property="Foreground" Value="#1B2430"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Tab" Padding="4,5,4,4" Margin="0,0,0,0" Background="Transparent"
+                                BorderBrush="Transparent" BorderThickness="0,0,0,3">
+                            <ContentPresenter x:Name="Head" ContentSource="Header" HorizontalAlignment="Center"
+                                              TextElement.FontWeight="SemiBold"
+                                              TextElement.Foreground="{StaticResource Muted}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Tab" Property="BorderBrush" Value="#B7C8EE"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Tab" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="Head" Property="TextElement.Foreground" Value="{StaticResource Accent}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="Tabs" TargetType="TabControl">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="ItemContainerStyle" Value="{StaticResource TabItemStyle}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <Border BorderBrush="#D5DCE8" BorderThickness="0,0,0,1" Margin="16,0">
+                                <UniformGrid IsItemsHost="True" Rows="1"/>
+                            </Border>
+                            <ContentPresenter Grid.Row="1" ContentSource="SelectedContent"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SmallButton" TargetType="Button" BasedOn="{StaticResource QuietButton}">
+            <Setter Property="Padding" Value="10,4"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+
+        <Style x:Key="HintText" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+
+        <Style x:Key="PlanPlot" TargetType="Polygon">
+            <Setter Property="Fill" Value="#EEF2F8"/>
+            <Setter Property="Stroke" Value="#9FB0C8"/>
+            <Setter Property="StrokeThickness" Value="1"/>
+            <Setter Property="StrokeDashArray" Value="3 2"/>
+        </Style>
+        <Style x:Key="PlanBuilding" TargetType="Polygon">
+            <Setter Property="Fill" Value="{StaticResource Accent}"/>
+            <Setter Property="Stroke" Value="White"/>
+            <Setter Property="StrokeThickness" Value="1"/>
+        </Style>
+
+        <DataTemplate x:Key="VariantCardTemplate" DataType="{x:Type ui:VariantCard}">
+            <Border Style="{StaticResource Card}" Padding="10,8" Margin="0,0,0,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Canvas Width="132" Height="94" VerticalAlignment="Center">
+                        <Polygon Style="{StaticResource PlanPlot}" Points="{Binding PlotPoints}"/>
+                        <Polygon Style="{StaticResource PlanBuilding}" Points="{Binding OutlinePoints}"/>
+                    </Canvas>
+                    <StackPanel Grid.Column="1" Margin="12,0,0,0">
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="15"/>
+                        <TextBlock Text="{Binding ShapeText}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                        <TextBlock Text="{Binding FloorsText}" Margin="0,1,0,0"/>
+                        <TextBlock Text="{Binding DetailsText}" Style="{StaticResource HintText}" Margin="0,1,0,6"/>
+                        <Button Style="{StaticResource SmallButton}" Content="Побудувати" HorizontalAlignment="Left"
+                                Command="{Binding BuildCommand}"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
     </Window.Resources>
 
     <Grid>
@@ -293,66 +388,211 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0" Margin="16,10,16,6">
+        <StackPanel Grid.Row="0" Margin="16,6,16,2">
             <TextBlock Text="Генератор будівлі" FontSize="20" FontWeight="SemiBold"/>
-            <Border Height="3" Margin="0,6,0,0">
+            <Border Height="3" Margin="0,4,0,0">
                 <ProgressBar IsIndeterminate="True" BorderThickness="0" Background="#E1E6EE"
                              Foreground="{StaticResource Accent}"
                              Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}"/>
             </Border>
         </StackPanel>
 
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="16,2,16,0">
-            <StackPanel>
-                <Border Style="{StaticResource Card}">
+        <TabControl Grid.Row="1" Style="{StaticResource Tabs}">
+            <TabItem Header="Форма">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16,8,16,0">
                     <StackPanel>
-                        <Grid>
-                            <ComboBox ItemsSource="{Binding PresetOptions}" DisplayMemberPath="Name"
-                                      SelectedItem="{Binding SelectedPreset}" Padding="8,6"/>
-                            <TextBlock Text="Вибери готовий варіант" Margin="10,0,0,0" IsHitTestVisible="False"
-                                       VerticalAlignment="Center" Foreground="{StaticResource Muted}">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding SelectedPreset}" Value="{x:Null}">
-                                                <Setter Property="Visibility" Value="Visible"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                        </Grid>
-                    </StackPanel>
-                </Border>
+                        <Border Style="{StaticResource Card}">
+                            <Grid>
+                                <ComboBox ItemsSource="{Binding PresetOptions}" DisplayMemberPath="Name"
+                                          SelectedItem="{Binding SelectedPreset}" Padding="8,5"/>
+                                <TextBlock Text="Вибери готовий варіант" Margin="10,0,0,0" IsHitTestVisible="False"
+                                           VerticalAlignment="Center" Foreground="{StaticResource Muted}">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding SelectedPreset}" Value="{x:Null}">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                        </Border>
 
-                <Border Style="{StaticResource Card}">
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <ContentControl Content="{Binding Floors}" ContentTemplate="{StaticResource FieldRow}"/>
+                                <ContentControl Content="{Binding FloorHeight}" ContentTemplate="{StaticResource FieldRow}"/>
+                                <ListBox Style="{StaticResource Segmented}" Margin="-2,4,-2,3"
+                                         ItemsSource="{Binding ShapeOptions}" DisplayMemberPath="Title"
+                                         SelectedValuePath="Shape" SelectedValue="{Binding Shape}"/>
+                                <ContentControl Content="{Binding Width}" ContentTemplate="{StaticResource FieldRow}"/>
+                                <ContentControl Content="{Binding Length}" ContentTemplate="{StaticResource FieldRow}"/>
+                                <ContentControl Content="{Binding WingWidth}" ContentTemplate="{StaticResource FieldRow}"/>
+                                <ContentControl Content="{Binding GridStepX}" ContentTemplate="{StaticResource FieldRow}"/>
+                                <ContentControl Content="{Binding GridStepY}" ContentTemplate="{StaticResource FieldRow}"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                                                <ContentControl Content="{Binding TaperPercent}" ContentTemplate="{StaticResource FieldRow}"/>
+                                <ContentControl Content="{Binding Ledges}" ContentTemplate="{StaticResource FieldRow}"/>
+                                <ContentControl Content="{Binding TwistPerFloor}" ContentTemplate="{StaticResource FieldRow}"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Фасад">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16,8,16,0">
                     <StackPanel>
-                        <ContentControl Content="{Binding Floors}" ContentTemplate="{StaticResource FieldRow}"/>
-                        <ContentControl Content="{Binding FloorHeight}" ContentTemplate="{StaticResource FieldRow}"/>
-                    </StackPanel>
-                </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Стиль фасаду" FontWeight="SemiBold" Foreground="{StaticResource Muted}" FontSize="12"/>
+                                <ListBox Style="{StaticResource Segmented}" Margin="-2,4,-2,3"
+                                         ItemsSource="{Binding FacadeOptions}" DisplayMemberPath="Title"
+                                         SelectedValuePath="Style" SelectedValue="{Binding Facade}"/>
+                                <ContentControl Content="{Binding WindowStep}" ContentTemplate="{StaticResource FieldRow}"/>
+                                <TextBlock Style="{StaticResource HintText}" Margin="0,4,0,0"
+                                           Text="Вхід робиться посередині південної стіни на першому поверсі."/>
+                            </StackPanel>
+                        </Border>
 
-                <Border Style="{StaticResource Card}">
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Призначення" FontWeight="SemiBold" Foreground="{StaticResource Muted}" FontSize="12"/>
+                                <ListBox Style="{StaticResource Segmented}" Margin="-2,4,-2,3"
+                                         ItemsSource="{Binding UseOptions}" DisplayMemberPath="Title"
+                                         SelectedValuePath="Use" SelectedValue="{Binding Use}"/>
+                                <TextBlock Style="{StaticResource HintText}" Margin="0,4,0,0"
+                                           Text="Житло і змішане призначення дають торгівлю на першому поверсі. У змішаному нижня третина решти поверхів це офіси."/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Колір і сонце">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16,8,16,0">
                     <StackPanel>
-                        <ListBox Style="{StaticResource ShapeList}" Margin="-2,0,-2,3"
-                                 ItemsSource="{Binding ShapeOptions}" DisplayMemberPath="Title"
-                                 SelectedValuePath="Shape" SelectedValue="{Binding Shape}"/>
-                        <ContentControl Content="{Binding Width}" ContentTemplate="{StaticResource FieldRow}"/>
-                        <ContentControl Content="{Binding Length}" ContentTemplate="{StaticResource FieldRow}"/>
-                        <ContentControl Content="{Binding WingWidth}" ContentTemplate="{StaticResource FieldRow}"/>
-                    </StackPanel>
-                </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Розфарбувати фасад" FontWeight="SemiBold" Foreground="{StaticResource Muted}" FontSize="12"/>
+                                <ListBox Style="{StaticResource Segmented}" Margin="-2,4,-2,4"
+                                         ItemsSource="{Binding ColorOptions}" DisplayMemberPath="Title"
+                                         SelectedValuePath="Mode" SelectedValue="{Binding ColorMode}"/>
 
-                <Border Style="{StaticResource Card}">
+                                <StackPanel Visibility="{Binding HasLegendGradient, Converter={StaticResource BoolToVisibility}}">
+                                    <Border Height="14" CornerRadius="7" Background="{Binding LegendGradient}"/>
+                                    <DockPanel Margin="0,3,0,0">
+                                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource HintText}" Text="{Binding LegendRight}"/>
+                                        <TextBlock Style="{StaticResource HintText}" Text="{Binding LegendLeft}"/>
+                                    </DockPanel>
+                                </StackPanel>
+
+                                <ItemsControl ItemsSource="{Binding LegendSwatches}"
+                                              Visibility="{Binding HasLegendSwatches, Converter={StaticResource BoolToVisibility}}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,18,0">
+                                                <Border Width="16" Height="16" CornerRadius="4" Background="{Binding Brush}"/>
+                                                <TextBlock Text="{Binding Text}" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}"
+                                Visibility="{Binding IsSunVisible, Converter={StaticResource BoolToVisibility}}">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="140"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Місто" VerticalAlignment="Center"/>
+                                    <ComboBox Grid.Column="1" ItemsSource="{Binding CityOptions}" DisplayMemberPath="Name"
+                                              SelectedItem="{Binding City}" Padding="8,4"/>
+                                </Grid>
+
+                                <Grid Margin="0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="140"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="110"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Дата" VerticalAlignment="Center"/>
+                                    <Slider Grid.Column="1" Margin="8,0" VerticalAlignment="Center" Style="{StaticResource FlatSlider}"
+                                            Minimum="1" Maximum="365" TickFrequency="1" IsSnapToTickEnabled="True"
+                                            SmallChange="1" LargeChange="7"
+                                            Value="{Binding DayOfYear, Mode=TwoWay}"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding DateText}" FontWeight="SemiBold" FontSize="15"
+                                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                    <Button Style="{StaticResource SmallButton}" Content="22 березня" Command="{Binding SetMarchCommand}"/>
+                                    <Button Style="{StaticResource SmallButton}" Content="22 червня" Margin="8,0,0,0"
+                                            Command="{Binding SetJuneCommand}"/>
+                                    <Button Style="{StaticResource SmallButton}" Content="22 грудня" Margin="8,0,0,0"
+                                            Command="{Binding SetDecemberCommand}"/>
+                                </StackPanel>
+
+                                <ContentControl Content="{Binding MinHours}" ContentTemplate="{StaticResource FieldRow}"/>
+
+                                <Border Background="#EEF2F8" CornerRadius="8" Padding="12,6" Margin="0,4,0,0"
+                                        ToolTip="Пряме сонце в ясний день за сонячним часом. Тінь дає лише сама будівля.">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding SunAverageText}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding SunShareText}" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,3,0,0"/>
+                                        <TextBlock Text="{Binding SunHint}" Style="{StaticResource HintText}"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Підбір">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16,8,16,0">
                     <StackPanel>
-                        <ContentControl Content="{Binding GridStepX}" ContentTemplate="{StaticResource FieldRow}"/>
-                        <ContentControl Content="{Binding GridStepY}" ContentTemplate="{StaticResource FieldRow}"/>
-                    </StackPanel>
-                </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <ContentControl Content="{Binding TargetArea}" ContentTemplate="{StaticResource FieldRow}"/>
+                                <ContentControl Content="{Binding PlotWidth}" ContentTemplate="{StaticResource FieldRow}"/>
+                                <ContentControl Content="{Binding PlotLength}" ContentTemplate="{StaticResource FieldRow}"/>
+                                <ContentControl Content="{Binding MaxFloors}" ContentTemplate="{StaticResource FieldRow}"/>
+                                <DockPanel Margin="0,6,0,0">
+                                    <TextBlock DockPanel.Dock="Right" Text="Шукаю..." VerticalAlignment="Center"
+                                               Foreground="{StaticResource Muted}"
+                                               Visibility="{Binding IsSearching, Converter={StaticResource BoolToVisibility}}"/>
+                                    <Button DockPanel.Dock="Left" HorizontalAlignment="Left" Style="{StaticResource ActionButton}"
+                                            Content="Підібрати" Command="{Binding FindCommand}"/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
 
-            </StackPanel>
-        </ScrollViewer>
+                        <Border Background="{StaticResource WarnBack}" CornerRadius="10" Padding="12,8" Margin="0,0,0,8"
+                                Visibility="{Binding HasVariantNote, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="{Binding VariantNote}" TextWrapping="Wrap" Foreground="{StaticResource Warn}"/>
+                        </Border>
+
+                        <ItemsControl ItemsSource="{Binding VariantCards}" ItemTemplate="{StaticResource VariantCardTemplate}"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
 
         <ScrollViewer Grid.Row="2" Margin="16,4,16,0" MaxHeight="130" VerticalScrollBarVisibility="Auto">
             <StackPanel>
@@ -391,7 +631,7 @@
             </StackPanel>
         </ScrollViewer>
 
-        <Border Grid.Row="3" Background="White" BorderBrush="#E1E6EE" BorderThickness="0,1,0,0" Padding="16,10">
+        <Border Grid.Row="3" Background="White" BorderBrush="#E1E6EE" BorderThickness="0,1,0,0" Padding="16,8">
             <StackPanel>
                 <DockPanel LastChildFill="False">
                     <CheckBox DockPanel.Dock="Right" Style="{StaticResource SwitchBox}" Content="Живий режим"
