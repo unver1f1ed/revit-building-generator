@@ -8,7 +8,7 @@ namespace BuildingGen.Addin;
 /// <summary>A problem the user can understand. The message is shown in the window as is.</summary>
 internal sealed class BuildFailure(string message) : Exception(message);
 
-internal sealed record BuildOutcome(int ElementCount, IReadOnlyList<string> Warnings);
+internal sealed record BuildOutcome(int ElementCount, IReadOnlyList<string> Warnings, List<List<WallRecord>> Walls);
 
 /// <summary>All Revit API calls that create or delete the generated building.</summary>
 internal static class RevitBuilder
@@ -31,13 +31,14 @@ internal static class RevitBuilder
     {
         var doc = uiDoc.Document;
         var warnings = new List<string>();
+        var walls = new List<List<WallRecord>>();
         var count = 0;
         ElementId viewId = ElementId.InvalidElementId;
 
         InGroup(doc, "Генератор будівлі: побудова", () =>
         {
-            InTransaction(doc, "Видалення попередньої будівлі", () => DeleteGenerated(doc));
-            InTransaction(doc, "Побудова будівлі", () => count = Create(doc, p, layout, warnings));
+            InTransaction(doc, "Видалення попередньої будівлі", () => DeleteGenerated(doc, false));
+            InTransaction(doc, "Побудова будівлі", () => count = Create(doc, p, layout, warnings, walls));
             InTransaction(doc, "Вид GEN 3D", () => viewId = EnsureView(doc));
             return 0;
         });
@@ -52,14 +53,14 @@ internal static class RevitBuilder
             warnings.Add("Будівлю побудовано, але вид GEN 3D не вдалося відкрити: " + ex.Message);
         }
 
-        return new BuildOutcome(count, warnings);
+        return new BuildOutcome(count, warnings, walls);
     }
 
     public static int Clear(Document doc) =>
         InGroup(doc, "Генератор будівлі: очищення", () =>
         {
             var count = 0;
-            InTransaction(doc, "Видалення будівлі", () => count = DeleteGenerated(doc));
+            InTransaction(doc, "Видалення будівлі", () => count = DeleteGenerated(doc, true));
             return count;
         });
 
@@ -151,7 +152,8 @@ internal static class RevitBuilder
         }
     }
 
-    private static int Create(Document doc, BuildingParameters p, BuildingLayout layout, List<string> warnings)
+    private static int Create(Document doc, BuildingParameters p, BuildingLayout layout, List<string> warnings,
+        List<List<WallRecord>> walls)
     {
         var watch = BuildTrace.Start();
         var wallType = FindWallType(doc);
@@ -171,21 +173,17 @@ internal static class RevitBuilder
         count += levels.Count;
         BuildTrace.Phase("levels", watch);
 
+        var facade = FacadeBuilder.Build(doc, p, layout, levels, wallType, warnings);
+        count += facade.Count;
+        walls.AddRange(facade.Walls);
+
         for (var i = 0; i < floors.Count; i++)
         {
-            var floor = floors[i];
-            var level = levels[i];
-            foreach (var segment in floor.Walls)
-            {
-                CreateWall(doc, segment, wallType, level, Feet(floor.Height));
-                count++;
-            }
-
-            MarkElement(CreateFloorSlab(doc, layout, floorType, level, i));
+            MarkElement(CreateFloorSlab(doc, layout, floorType, levels[i], i));
             count++;
         }
 
-        BuildTrace.Phase("walls and slabs", watch);
+        BuildTrace.Phase("slabs", watch);
 
         // Roof slab sits on the last level, one floor height above it.
         var last = floors[^1];
@@ -223,38 +221,6 @@ internal static class RevitBuilder
 
         BuildTrace.Phase("columns", watch);
         return count;
-    }
-
-    private static Wall CreateWall(Document doc, WallSegment segment, WallType type, Level level, double height)
-    {
-        var z = level.Elevation;
-        var line = Line.CreateBound(Point(segment.Start, z), Point(segment.End, z));
-        var wall = Wall.Create(doc, line, type.Id, level.Id, height, 0, false, false);
-        MarkElement(wall);
-        FaceOutside(wall, segment);
-        return wall;
-    }
-
-    /// <summary>The outside of a segment is to the right of Start to End.</summary>
-    private static XYZ Outward(WallSegment segment)
-    {
-        var dx = segment.End.X - segment.Start.X;
-        var dy = segment.End.Y - segment.Start.Y;
-        return new XYZ(dy, -dx, 0).Normalize();
-    }
-
-    private static void FaceOutside(Wall wall, WallSegment segment)
-    {
-        // Curtain and stacked walls have no exterior face: Orientation does not change when they are flipped.
-        if (wall.WallType.Kind != WallKind.Basic)
-        {
-            return;
-        }
-
-        if (wall.Orientation.DotProduct(Outward(segment)) < 0)
-        {
-            wall.Flip();
-        }
     }
 
     /// <summary>
@@ -422,8 +388,11 @@ internal static class RevitBuilder
         return false;
     }
 
-    /// <summary>Deletes everything generated earlier and returns how many elements it found.</summary>
-    private static int DeleteGenerated(Document doc)
+    /// <summary>
+    /// Deletes everything generated earlier and returns how many elements it found.
+    /// The glass wall type is kept for rebuilds and removed only by Clear.
+    /// </summary>
+    private static int DeleteGenerated(Document doc, bool deleteGlassType)
     {
         var commentsId = new ElementId(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
         var marked = new FilteredElementCollector(doc)
@@ -447,7 +416,30 @@ internal static class RevitBuilder
         DeleteExisting(doc, marked);
         DeleteExisting(doc, levels);
         DeleteExisting(doc, grids);
+        if (deleteGlassType)
+        {
+            DeleteGlassType(doc);
+        }
+
         return marked.Count + levels.Count + grids.Count;
+    }
+
+    private static void DeleteGlassType(Document doc)
+    {
+        var type = new FilteredElementCollector(doc)
+            .OfClass(typeof(WallType))
+            .FirstOrDefault(t => t.Name == FacadeBuilder.GlassTypeName);
+        if (type is null)
+        {
+            return;
+        }
+
+        // Deleting a type deletes its instances, so a type used by walls of the user stays.
+        var used = new FilteredElementCollector(doc).OfClass(typeof(Wall)).Any(w => w.GetTypeId() == type.Id);
+        if (!used)
+        {
+            doc.Delete(type.Id);
+        }
     }
 
     private static void DeleteExisting(Document doc, List<ElementId> ids)
@@ -498,7 +490,7 @@ internal static class RevitBuilder
         return null;
     }
 
-    private static void MarkElement(Element element)
+    internal static void MarkElement(Element element)
     {
         var comments = element.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
         if (comments is not { IsReadOnly: false })
@@ -509,9 +501,9 @@ internal static class RevitBuilder
         comments.Set(Mark);
     }
 
-    private static double Feet(double meters) => UnitUtils.ConvertToInternalUnits(meters, UnitTypeId.Meters);
+    internal static double Feet(double meters) => UnitUtils.ConvertToInternalUnits(meters, UnitTypeId.Meters);
 
-    private static XYZ Point(PlanPoint p, double z) => new(Feet(p.X), Feet(p.Y), z);
+    internal static XYZ Point(PlanPoint p, double z) => new(Feet(p.X), Feet(p.Y), z);
 
     private static T InGroup<T>(Document doc, string name, Func<T> work)
     {
