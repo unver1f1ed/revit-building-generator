@@ -64,6 +64,18 @@ internal static class RevitBuilder
                 InTransaction(doc, "Кольори GEN 3D", () => Coloring.Apply(doc, (View)doc.GetElement(viewId), record, colors));
             }
 
+            try
+            {
+                var watch = BuildTrace.Start();
+                InTransaction(doc, "План і фасади", () => Drawings.Ensure(doc, DrawingFrame.For(p, layout)));
+                BuildTrace.Phase("drawings", watch);
+            }
+            catch (Exception ex)
+            {
+                // The transaction is rolled back, the building stays.
+                warnings.Add("План і фасади не створено: " + ex.Message);
+            }
+
             return 0;
         });
 
@@ -82,12 +94,24 @@ internal static class RevitBuilder
         return new BuildOutcome(count, warnings, walls);
     }
 
-    public static int Clear(Document doc)
+    public static int Clear(UIDocument uiDoc)
     {
+        var doc = uiDoc.Document;
+        // Revit does not delete the open view, so the 3D view is shown first.
+        if (Drawings.Contains(uiDoc.ActiveView) && Find3DView(doc) is { } view)
+        {
+            uiDoc.ActiveView = view;
+        }
+
+        var active = uiDoc.ActiveView?.Id;
         var count = InGroup(doc, "Генератор будівлі: очищення", () =>
         {
             var deleted = 0;
-            InTransaction(doc, "Видалення будівлі", () => deleted = DeleteGenerated(doc, true));
+            InTransaction(doc, "Видалення будівлі", () =>
+            {
+                Drawings.Delete(doc, active);
+                deleted = DeleteGenerated(doc, true);
+            });
             return deleted;
         });
         Coloring.Forget();
@@ -104,6 +128,9 @@ internal static class RevitBuilder
             () => count = Coloring.Apply(doc, (View)doc.GetElement(record.ViewId), record, colors));
         return count;
     }
+
+    private static View3D? Find3DView(Document doc) =>
+        new FilteredElementCollector(doc).OfClass(typeof(View3D)).Cast<View3D>().FirstOrDefault(v => !v.IsTemplate && v.Name == ViewName);
 
     private static ElementId EnsureView(Document doc)
     {
@@ -143,20 +170,20 @@ internal static class RevitBuilder
     /// <summary>Demo look for a new view. Each setting is skipped if a view template controls it.</summary>
     private static void StyleView(View3D view)
     {
-        Try(() => view.DisplayStyle = DisplayStyle.ShadingWithEdges);
-        Try(() => view.DetailLevel = ViewDetailLevel.Medium);
+        Drawings.Quietly(() => view.DisplayStyle = DisplayStyle.ShadingWithEdges);
+        Drawings.Quietly(() => view.DetailLevel = ViewDetailLevel.Medium);
         // Long level lines and template scope boxes would make the zoom too wide.
-        Hide(BuiltInCategory.OST_Levels);
-        Hide(BuiltInCategory.OST_VolumeOfInterest);
-        Hide(BuiltInCategory.OST_Grids);
-        Try(() => view.SetBackground(Background(UIThemeManager.CurrentCanvasTheme)));
-        Try(() =>
+        Drawings.Hide(view, BuiltInCategory.OST_Levels);
+        Drawings.Hide(view, BuiltInCategory.OST_VolumeOfInterest);
+        Drawings.Hide(view, BuiltInCategory.OST_Grids);
+        Drawings.Quietly(() => view.SetBackground(Background(UIThemeManager.CurrentCanvasTheme)));
+        Drawings.Quietly(() =>
         {
             var model = view.GetViewDisplayModel();
             model.SmoothEdges = true;
             view.SetViewDisplayModel(model);
         });
-        Try(() =>
+        Drawings.Quietly(() =>
         {
             // Light from the viewer side: the default light leaves the front facade almost black.
             var sun = view.SunAndShadowSettings;
@@ -165,7 +192,7 @@ internal static class RevitBuilder
             sun.Azimuth = 195 * Math.PI / 180;
             sun.Altitude = 35 * Math.PI / 180;
         });
-        Try(() =>
+        Drawings.Quietly(() =>
         {
             // Shadows may be read-only in this view: then they are skipped silently.
             if (view.get_Parameter(BuiltInParameter.GRAPHIC_DISPLAY_OPTIONS_SHADOWS) is { IsReadOnly: false } shadows)
@@ -173,27 +200,6 @@ internal static class RevitBuilder
                 shadows.Set(1);
             }
         });
-
-        void Hide(BuiltInCategory category) => Try(() =>
-        {
-            var id = new ElementId(category);
-            if (view.CanCategoryBeHidden(id))
-            {
-                view.SetCategoryHidden(id, true);
-            }
-        });
-
-        static void Try(Action action)
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception)
-            {
-                // Cosmetic only: a view template may forbid the change.
-            }
-        }
     }
 
     /// <summary>Revit draws edges white on a dark canvas and black on a light one: the background must keep them visible.</summary>
@@ -237,10 +243,10 @@ internal static class RevitBuilder
         uiDoc.RefreshActiveView();
         foreach (var uiView in uiDoc.GetOpenUIViews())
         {
-            if (uiView.ViewId == viewId)
+            // Open drawings have got new borders too.
+            if (uiView.ViewId == viewId || Drawings.Contains(uiDoc.Document.GetElement(uiView.ViewId) as View))
             {
                 uiView.ZoomToFit();
-                break;
             }
         }
     }
@@ -497,7 +503,8 @@ internal static class RevitBuilder
             .ToList();
         var levels = new FilteredElementCollector(doc)
             .OfClass(typeof(Level))
-            .Where(e => e.Name.StartsWith(LevelPrefix, StringComparison.Ordinal))
+            .Cast<Level>()
+            .Where(IsOwnLevel)
             .Select(e => e.Id)
             .ToList();
 
@@ -595,6 +602,8 @@ internal static class RevitBuilder
 
         return null;
     }
+
+    internal static bool IsOwnLevel(Level level) => level.Name.StartsWith(LevelPrefix, StringComparison.Ordinal);
 
     internal static void MarkElement(Element element)
     {

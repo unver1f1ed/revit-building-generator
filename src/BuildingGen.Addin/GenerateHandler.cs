@@ -126,7 +126,7 @@ internal sealed class GenerateHandler : IExternalEventHandler, IBuildingService
 
         if (request.Action == BuildAction.Clear)
         {
-            var deleted = RevitBuilder.Clear(doc);
+            var deleted = RevitBuilder.Clear(uiDoc);
             return new BuildResult(BuildAction.Clear, null, [], 0, 0, deleted, 0);
         }
 
