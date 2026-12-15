@@ -29,7 +29,7 @@ public sealed class VariantCard
             _ => $"U-подібна {Num(p.Width)} на {Num(p.Length)} м, крило {Num(p.WingWidth)} м",
         };
         FloorsText = $"{p.Floors} {FloorsWord(p.Floors)}, {variant.TotalArea.ToString("N0", Uk)} м²";
-        DetailsText = $"Займає {variant.Coverage * 100:0} % ділянки, сонце {variant.SunHours.ToString("0.0", Uk)} год";
+        DetailsText = $"Займає {variant.Coverage * 100:0} % ділянки, денне світло на {variant.DaylitShare * 100:0} % площі";
 
         var scale = Math.Min((CanvasWidth - 2 * Padding) / siteWidth, (CanvasHeight - 2 * Padding) / siteLength);
         var offsetX = (CanvasWidth - siteWidth * scale) / 2;

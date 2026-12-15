@@ -38,6 +38,13 @@ internal static class FacadeBuilder
         BuiltInParameter.FAMILY_HEIGHT_PARAM, BuiltInParameter.FAMILY_ROUGH_HEIGHT_PARAM
     ];
 
+    private static readonly BuiltInParameter[] MullionParameters =
+    [
+        BuiltInParameter.AUTO_MULLION_INTERIOR_VERT, BuiltInParameter.AUTO_MULLION_INTERIOR_HORIZ,
+        BuiltInParameter.AUTO_MULLION_BORDER1_VERT, BuiltInParameter.AUTO_MULLION_BORDER1_HORIZ,
+        BuiltInParameter.AUTO_MULLION_BORDER2_VERT, BuiltInParameter.AUTO_MULLION_BORDER2_HORIZ
+    ];
+
     private sealed record OpeningRequest(Wall Wall, WallSegment Segment, WallOpening Opening, Level Level);
 
     public static FacadeResult Build(Document doc, BuildingParameters p, BuildingLayout layout,
@@ -49,7 +56,7 @@ internal static class FacadeBuilder
         WallType? glassType = null;
         if (needGlass)
         {
-            glassType = EnsureGlassType(doc, p.FloorHeight);
+            glassType = EnsureGlassType(doc);
             if (glassType is null)
             {
                 warnings.Add("Скляні стіни замінено суцільними: у проєкті немає типу навісної стіни");
@@ -61,6 +68,7 @@ internal static class FacadeBuilder
         var count = 0;
         var walls = new List<List<WallRecord>>(floors.Count);
         var glassWalls = new List<(Wall Wall, WallRecord Record)>();
+        var solidWalls = new List<(Wall Wall, WallSegment Segment)>();
         var requests = new List<OpeningRequest>();
         for (var i = 0; i < floors.Count; i++)
         {
@@ -78,6 +86,10 @@ internal static class FacadeBuilder
                 if (glass)
                 {
                     glassWalls.Add((wall, record));
+                }
+                else
+                {
+                    solidWalls.Add((wall, segment));
                 }
 
                 foreach (var opening in segment.Openings)
@@ -120,6 +132,11 @@ internal static class FacadeBuilder
         if (glassWalls.Count > 0 || requests.Count > 0)
         {
             doc.Regenerate();
+            foreach (var (wall, segment) in solidWalls)
+            {
+                FaceOutside(wall, Outward(segment));
+            }
+
             BuildTrace.Phase("regenerate", watch);
         }
 
@@ -138,9 +155,9 @@ internal static class FacadeBuilder
     {
         var z = level.Elevation;
         var line = Line.CreateBound(RevitBuilder.Point(segment.Start, z), RevitBuilder.Point(segment.End, z));
-        var wall = Wall.Create(doc, line, type.Id, level.Id, height, 0, false, false);
+        // Revit puts the exterior side to the left of the line, the outside of a segment is to the right.
+        var wall = Wall.Create(doc, line, type.Id, level.Id, height, 0, true, false);
         RevitBuilder.MarkElement(wall);
-        FaceOutside(wall, Outward(segment));
         return wall;
     }
 
@@ -152,6 +169,7 @@ internal static class FacadeBuilder
         return new XYZ(dy, -dx, 0).Normalize();
     }
 
+    /// <summary>Needs regenerated walls: the orientation of a new wall is not available before that.</summary>
     private static void FaceOutside(Wall wall, XYZ outward)
     {
         // Curtain and stacked walls have no exterior face: Orientation does not change when they are flipped.
@@ -184,7 +202,7 @@ internal static class FacadeBuilder
 
     // ---- glass wall type ----
 
-    private static WallType? EnsureGlassType(Document doc, double floorHeight)
+    private static WallType? EnsureGlassType(Document doc)
     {
         var types = new FilteredElementCollector(doc).OfClass(typeof(WallType)).Cast<WallType>().ToList();
         var glass = types.FirstOrDefault(t => t.Name == GlassTypeName);
@@ -201,20 +219,50 @@ internal static class FacadeBuilder
             glass = (WallType)source.Duplicate(GlassTypeName);
         }
 
-        // Vertical lines (spaced along the wall) and horizontal lines (spaced up the wall).
+        // One panel per floor height: vertical lines only and no mullions. Mullions multiply the build time.
         SetInteger(glass, BuiltInParameter.SPACING_LAYOUT_VERT, 1);
         SetDouble(glass, BuiltInParameter.SPACING_LENGTH_VERT, RevitBuilder.Feet(GlassSpacing));
-        SetInteger(glass, BuiltInParameter.SPACING_LAYOUT_HORIZ, 1);
-        SetDouble(glass, BuiltInParameter.SPACING_LENGTH_HORIZ, RevitBuilder.Feet(floorHeight / 2));
-
-        var mullion = new FilteredElementCollector(doc).OfClass(typeof(MullionType)).FirstOrDefault();
-        if (mullion is not null)
+        SetInteger(glass, BuiltInParameter.SPACING_LAYOUT_HORIZ, 0);
+        foreach (var mullion in MullionParameters)
         {
-            SetElement(glass, BuiltInParameter.AUTO_MULLION_INTERIOR_VERT, mullion.Id);
-            SetElement(glass, BuiltInParameter.AUTO_MULLION_INTERIOR_HORIZ, mullion.Id);
+            SetElement(glass, mullion, ElementId.InvalidElementId);
+        }
+
+        if (EnsurePanelType(doc) is { } panel)
+        {
+            SetElement(glass, BuiltInParameter.AUTO_PANEL_WALL, panel.Id);
         }
 
         return glass;
+    }
+
+    /// <summary>Own panel type with a tinted material: template glass is colorless and hides the color overrides.</summary>
+    private static PanelType? EnsurePanelType(Document doc)
+    {
+        var types = new FilteredElementCollector(doc).OfClass(typeof(PanelType)).Cast<PanelType>().ToList();
+        if (types.FirstOrDefault(t => t.Name == GlassTypeName) is { } existing)
+        {
+            return existing;
+        }
+
+        // Only system panels have a material parameter on the type.
+        var source = types.FirstOrDefault(t => t.get_Parameter(BuiltInParameter.MATERIAL_ID_PARAM) is { IsReadOnly: false });
+        if (source is null)
+        {
+            return null;
+        }
+
+        var material = new FilteredElementCollector(doc).OfClass(typeof(Material)).Cast<Material>()
+                           .FirstOrDefault(m => m.Name == GlassTypeName)
+                       ?? (Material)doc.GetElement(Material.Create(doc, GlassTypeName));
+        material.UseRenderAppearanceForShading = false;
+        material.Color = new Color(96, 156, 200);
+        // Opaque, so that color maps look exactly like the legend. The plain look adds transparency in the view.
+        material.Transparency = 0;
+
+        var panel = (PanelType)source.Duplicate(GlassTypeName);
+        SetElement(panel, BuiltInParameter.MATERIAL_ID_PARAM, material.Id);
+        return panel;
     }
 
     private static void SetInteger(Element type, BuiltInParameter parameter, int value)
@@ -338,8 +386,9 @@ internal static class FacadeBuilder
             var location = RevitBuilder.Point(
                 new PlanPoint(segment.Start.X + dx * t, segment.Start.Y + dy * t),
                 request.Level.Elevation + (window ? RevitBuilder.Feet(sill) : 0));
+            var direction = Outward(segment);
             items.Add((location, symbol, request));
-            outward[request.Wall.Id] = Outward(segment);
+            outward[request.Wall.Id] = direction;
         }
 
         if (items.Count == 0)
@@ -347,6 +396,7 @@ internal static class FacadeBuilder
             return 0;
         }
 
+        var watch = BuildTrace.Start();
         ICollection<ElementId> created;
         try
         {
@@ -379,6 +429,12 @@ internal static class FacadeBuilder
             }
         }
 
+        BuildTrace.Phase("openings create", watch);
+
+        // The facing direction and the sill height are known only after a regeneration.
+        doc.Regenerate();
+        BuildTrace.Phase("openings regenerate", watch);
+        var sillFeet = RevitBuilder.Feet(sill);
         foreach (var id in created)
         {
             if (doc.GetElement(id) is not FamilyInstance instance)
@@ -387,19 +443,24 @@ internal static class FacadeBuilder
             }
 
             RevitBuilder.MarkElement(instance);
-            if (instance.Host is { } host && outward.TryGetValue(host.Id, out var direction)
-                && instance.CanFlipFacing && instance.FacingOrientation.DotProduct(direction) < 0)
+            if (FacesInside(instance, outward))
             {
                 instance.flipFacing();
             }
 
             if (instance.Symbol.Category?.BuiltInCategory == BuiltInCategory.OST_Windows
-                && instance.get_Parameter(BuiltInParameter.INSTANCE_SILL_HEIGHT_PARAM) is { IsReadOnly: false } sillParameter)
+                && instance.get_Parameter(BuiltInParameter.INSTANCE_SILL_HEIGHT_PARAM) is { IsReadOnly: false } sillParameter
+                && Math.Abs(sillParameter.AsDouble() - sillFeet) > RevitBuilder.Feet(0.001))
             {
-                sillParameter.Set(RevitBuilder.Feet(sill));
+                sillParameter.Set(sillFeet);
             }
         }
 
+        BuildTrace.Phase("openings adjust", watch);
         return created.Count;
     }
+
+    private static bool FacesInside(FamilyInstance instance, Dictionary<ElementId, XYZ> outward) =>
+        instance.CanFlipFacing && instance.Host is { } host && outward.TryGetValue(host.Id, out var direction)
+        && instance.FacingOrientation.DotProduct(direction) < 0;
 }

@@ -7,21 +7,23 @@ public sealed record VariantRequest(double TargetArea, double SiteWidth, double 
 
 /// <param name="Title">Why this one was picked, in Ukrainian: "Найкомпактніший", "Найсвітліший", "Найбільше двору".</param>
 /// <param name="Coverage">Ground floor area divided by plot area, 0..1.</param>
-/// <param name="FacadeRatio">Facade area divided by total floor area. Lower is cheaper to build and heat.</param>
+/// <param name="EnvelopeRatio">Facade, roof and ground slab area divided by total floor area. Lower is cheaper to build and heat.</param>
+/// <param name="DaylitShare">Share of the floor area within 6 m of the facade, 0..1: the part that daylight can reach.</param>
 /// <param name="SunHours">Average hours of direct sun on the facade on March 22.</param>
 public sealed record Variant(
     string Title,
     BuildingParameters Parameters,
     double TotalArea,
     double Coverage,
-    double FacadeRatio,
+    double EnvelopeRatio,
+    double DaylitShare,
     double SunHours);
 
 /// <param name="Note">Text for the user in Ukrainian when the target cannot be met, otherwise null.</param>
 public sealed record VariantSearchResult(IReadOnlyList<Variant> Variants, string? Note);
 
 /// <remarks>
-/// Search is a plain enumeration. Areas, plot coverage and facade ratio are exact closed formulas for a
+/// Search is a plain enumeration. Areas, plot coverage, envelope ratio and daylit share are exact closed formulas for a
 /// straight building. Sun hours are approximate: they come from one representative floor (the middle one)
 /// on March 22, which is slightly too sunny for the lowest floors of a tall U or L shaped building, and the
 /// day is sampled every 30 minutes at 3 points per wall instead of every 10 minutes at 5 points.
@@ -32,18 +34,24 @@ public static class VariantFinder
     private const double FloorHeight = 3;
     private const double AreaTolerance = 0.05;
 
+    /// <summary>How deep daylight gets into a floor, meters. A common rule of thumb, not a code requirement.</summary>
+    private const double DaylightDepth = 6;
+
     /// <summary>Scores this close (relative) count as equal, so a different shape may win.</summary>
     private const double CloseScores = 0.05;
 
     private static readonly double[] Wings = [12, 18];
     private static readonly DateOnly Equinox = new(2026, 3, 22);
 
-    private sealed record Plan(FootprintShape Shape, double Width, double Length, double Wing, double Area, double Perimeter);
+    private sealed record Plan(FootprintShape Shape, double Width, double Length, double Wing, double Area, double Perimeter)
+    {
+        public double DaylitShare { get; init; }
+    }
 
     private sealed record Candidate(Plan Plan, int Floors, double Total, double Deviation)
     {
         public double Coverage { get; init; }
-        public double FacadeRatio { get; init; }
+        public double EnvelopeRatio { get; init; }
         public double SunHours { get; set; }
     }
 
@@ -70,7 +78,7 @@ public static class VariantFinder
                 all.Add(new Candidate(plan, floors, total, Math.Abs(total - request.TargetArea) / request.TargetArea)
                 {
                     Coverage = plan.Area / siteArea,
-                    FacadeRatio = plan.Perimeter * FloorHeight / plan.Area,
+                    EnvelopeRatio = plan.Perimeter * FloorHeight / plan.Area + 2.0 / floors,
                 });
             }
 
@@ -96,8 +104,8 @@ public static class VariantFinder
 
     private static readonly (string Title, Func<Candidate, double> Score)[] Criteria =
     [
-        ("Найкомпактніший", c => c.FacadeRatio),
-        ("Найсвітліший", c => -c.SunHours),
+        ("Найкомпактніший", c => c.EnvelopeRatio),
+        ("Найсвітліший", c => -c.Plan.DaylitShare * c.SunHours),
         ("Найбільше двору", c => c.Coverage),
     ];
 
@@ -152,7 +160,7 @@ public static class VariantFinder
     }
 
     private static Variant ToVariant(string title, Candidate c) =>
-        new(title, ToParameters(c), c.Total, c.Coverage, c.FacadeRatio, c.SunHours);
+        new(title, ToParameters(c), c.Total, c.Coverage, c.EnvelopeRatio, c.Plan.DaylitShare, c.SunHours);
 
     private static BuildingParameters ToParameters(Candidate c) => new()
     {
@@ -207,6 +215,16 @@ public static class VariantFinder
     }
 
     private static Plan Make(FootprintShape shape, double width, double length, double wing)
+    {
+        var plan = Measure(shape, width, length, wing);
+        // The dark core is the same shape moved inwards by the daylight depth from every side.
+        const double inset = 2 * DaylightDepth;
+        var thinnest = shape == FootprintShape.Rectangle ? Math.Min(width, length) : wing;
+        var core = thinnest <= inset ? 0 : Measure(shape, width - inset, length - inset, wing - inset).Area;
+        return plan with { DaylitShare = 1 - core / plan.Area };
+    }
+
+    private static Plan Measure(FootprintShape shape, double width, double length, double wing)
     {
         // Same formulas as LayoutCalculator, they are covered by tests against the real outline.
         return shape switch

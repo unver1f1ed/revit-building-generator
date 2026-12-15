@@ -1,14 +1,17 @@
 using System.Diagnostics;
+using System.IO;
 
 namespace BuildingGen.Addin;
 
 /// <summary>
-/// Cheap phase timing. Set the environment variable BUILDINGGEN_TRACE=1 before starting Revit,
-/// then watch the output with DebugView or the Visual Studio output window.
+/// Cheap phase timing. Create an empty file BuildingGen.trace.log in the user profile folder before starting Revit:
+/// the timings are appended to it. Without the file nothing is written.
 /// </summary>
 internal static class BuildTrace
 {
-    private static readonly bool Enabled = Environment.GetEnvironmentVariable("BUILDINGGEN_TRACE") == "1";
+    private static readonly string LogPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "BuildingGen.trace.log");
+    private static readonly bool Enabled = File.Exists(LogPath);
 
     public static Stopwatch Start() => Stopwatch.StartNew();
 
@@ -17,7 +20,14 @@ internal static class BuildTrace
     {
         if (Enabled)
         {
-            Trace.WriteLine($"[BuildingGen] {name}: {watch.ElapsedMilliseconds} ms");
+            try
+            {
+                File.AppendAllText(LogPath, $"{name}: {watch.ElapsedMilliseconds} ms{Environment.NewLine}");
+            }
+            catch (IOException)
+            {
+                // Timing is optional and must not break a build.
+            }
         }
 
         watch.Restart();

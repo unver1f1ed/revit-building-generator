@@ -133,7 +133,11 @@ internal sealed class GenerateHandler : IExternalEventHandler, IBuildingService
         if (request.Action == BuildAction.Display)
         {
             var colored = RevitBuilder.Recolor(doc, request.Display!);
-            return new BuildResult(BuildAction.Display, null, [], 0, 0, colored, 0);
+            // Revit changes fill colors on a dark canvas. The theme is a setting of the user, so it is only a hint.
+            string[] hints = request.Display!.Mode != ColorMode.None && UIThemeManager.CurrentCanvasTheme == UITheme.Dark
+                ? ["На темному полотні Revit змінює відтінки. Точні кольори: вкладка View, кнопка Canvas Theme."]
+                : [];
+            return new BuildResult(BuildAction.Display, null, hints, 0, 0, colored, 0);
         }
 
         var parameters = request.Parameters!;

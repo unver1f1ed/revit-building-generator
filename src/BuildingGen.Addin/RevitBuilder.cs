@@ -49,7 +49,11 @@ internal static class RevitBuilder
         {
             InTransaction(doc, "Видалення попередньої будівлі", () => DeleteGenerated(doc, false));
             InTransaction(doc, "Побудова будівлі", () => count = Create(doc, p, layout, warnings, walls));
-            InTransaction(doc, "Вид GEN 3D", () => viewId = EnsureView(doc));
+            InTransaction(doc, "Вид GEN 3D", () =>
+            {
+                viewId = EnsureView(doc);
+                Coloring.SetLook((View)doc.GetElement(viewId), colors is not null);
+            });
             if (colors is not null)
             {
                 // Inside the group, so one undo step removes the building together with its colors.
@@ -141,8 +145,19 @@ internal static class RevitBuilder
         Hide(BuiltInCategory.OST_Levels);
         Hide(BuiltInCategory.OST_VolumeOfInterest);
         Hide(BuiltInCategory.OST_Grids);
-        Try(() => view.SetBackground(ViewDisplayBackground.CreateGradient(
-            new Color(190, 218, 243), new Color(245, 248, 252), new Color(226, 226, 220))));
+        // Revit draws edges white on a dark canvas and black on a light one: the background must keep them visible.
+        Try(() => view.SetBackground(UIThemeManager.CurrentCanvasTheme == UITheme.Dark
+            ? ViewDisplayBackground.CreateGradient(new Color(30, 44, 66), new Color(84, 106, 130), new Color(52, 58, 64))
+            : ViewDisplayBackground.CreateGradient(new Color(190, 218, 243), new Color(245, 248, 252), new Color(226, 226, 220))));
+        Try(() =>
+        {
+            // Light from the viewer side: the default light leaves the front facade almost black.
+            var sun = view.SunAndShadowSettings;
+            sun.SunAndShadowType = SunAndShadowType.Lighting;
+            sun.RelativeToView = true;
+            sun.Azimuth = 195 * Math.PI / 180;
+            sun.Altitude = 35 * Math.PI / 180;
+        });
         Try(() =>
         {
             // Shadows may be read-only in this view: then they are skipped silently.
@@ -221,6 +236,7 @@ internal static class RevitBuilder
         var facade = FacadeBuilder.Build(doc, p, layout, levels, wallType, warnings);
         count += facade.Count;
         walls.AddRange(facade.Walls);
+        watch.Restart();
 
         for (var i = 0; i < floors.Count; i++)
         {
@@ -481,9 +497,20 @@ internal static class RevitBuilder
 
         // Deleting a type deletes its instances, so a type used by walls of the user stays.
         var used = new FilteredElementCollector(doc).OfClass(typeof(Wall)).Any(w => w.GetTypeId() == type.Id);
-        if (!used)
+        if (used)
         {
-            doc.Delete(type.Id);
+            return;
+        }
+
+        doc.Delete(type.Id);
+        foreach (var owner in new[] { typeof(PanelType), typeof(Material) })
+        {
+            var own = new FilteredElementCollector(doc).OfClass(owner)
+                .FirstOrDefault(e => e.Name == FacadeBuilder.GlassTypeName);
+            if (own is not null)
+            {
+                doc.Delete(own.Id);
+            }
         }
     }
 

@@ -29,13 +29,16 @@ public class VariantTests(Xunit.Abstractions.ITestOutputHelper output)
     [Fact]
     public void Gives_three_variants_with_the_expected_titles_for_a_roomy_plot()
     {
+        foreach (var other in new[] { Request(10000, 50, 40, 12), Request(3000, 40, 30, 8) })
+            foreach (var v in VariantFinder.Find(other).Variants)
+                output.WriteLine($"{other.TargetArea}: {v}");
         var result = VariantFinder.Find(Request());
 
         Assert.Null(result.Note);
         Assert.Equal(Titles, result.Variants.Select(v => v.Title));
         foreach (var v in result.Variants)
             output.WriteLine($"{v.Title}: {v.Parameters.Shape} {v.Parameters.Width}x{v.Parameters.Length} wing {v.Parameters.WingWidth} " +
-                             $"floors {v.Parameters.Floors} area {v.TotalArea} cov {v.Coverage:0.00} facade {v.FacadeRatio:0.00} sun {v.SunHours:0.0}");
+                             $"floors {v.Parameters.Floors} area {v.TotalArea} cov {v.Coverage:0.00} envelope {v.EnvelopeRatio:0.00} daylit {v.DaylitShare:0.00} sun {v.SunHours:0.0}");
     }
 
     [Fact]
@@ -76,8 +79,36 @@ public class VariantTests(Xunit.Abstractions.ITestOutputHelper output)
             Assert.Equal(layout.FloorArea / (request.SiteWidth * request.SiteLength), variant.Coverage, 9);
             var facade = layout.Floors.Sum(f => f.Walls.Sum(w =>
                 Math.Sqrt(Math.Pow(w.End.X - w.Start.X, 2) + Math.Pow(w.End.Y - w.Start.Y, 2)) * f.Height));
-            Assert.Equal(facade / layout.TotalArea, variant.FacadeRatio, 9);
+            Assert.Equal((facade + 2 * layout.FloorArea) / layout.TotalArea, variant.EnvelopeRatio, 9);
+            Assert.Equal(SampledDaylitShare(layout), variant.DaylitShare, 0.03);
         }
+    }
+
+    /// <summary>Share of grid points inside the outline that are within 6 m of a wall, measured along X or Y.</summary>
+    private static double SampledDaylitShare(BuildingLayout layout)
+    {
+        var o = layout.Outline;
+        bool Inside(double x, double y)
+        {
+            var inside = false;
+            for (int i = 0, j = o.Count - 1; i < o.Count; j = i++)
+                if (o[i].Y > y != o[j].Y > y && x < (o[j].X - o[i].X) * (y - o[i].Y) / (o[j].Y - o[i].Y) + o[i].X)
+                    inside = !inside;
+            return inside;
+        }
+
+        int total = 0, lit = 0;
+        for (var x = 0.25; x < o.Max(p => p.X); x += 0.5)
+        for (var y = 0.25; y < o.Max(p => p.Y); y += 0.5)
+        {
+            if (!Inside(x, y))
+                continue;
+            total++;
+            double[] shifts = [-6, 0, 6];
+            if (shifts.Any(dx => shifts.Any(dy => !Inside(x + dx, y + dy))))
+                lit++;
+        }
+        return (double)lit / total;
     }
 
     [Fact]
@@ -107,16 +138,20 @@ public class VariantTests(Xunit.Abstractions.ITestOutputHelper output)
     }
 
     [Fact]
-    public void Compact_has_a_low_facade_ratio_and_yard_has_low_coverage()
+    public void Each_title_is_true_among_the_variants()
     {
-        var variants = VariantFinder.Find(Request()).Variants;
+        foreach (var request in new[] { Request(), Request(10000, 50, 40, 12) })
+        {
+            var variants = VariantFinder.Find(request).Variants;
 
-        var compact = variants.Single(v => v.Title == "Найкомпактніший");
-        var yard = variants.Single(v => v.Title == "Найбільше двору");
-        var sunny = variants.Single(v => v.Title == "Найсвітліший");
+            var compact = variants.Single(v => v.Title == "Найкомпактніший");
+            var yard = variants.Single(v => v.Title == "Найбільше двору");
+            var sunny = variants.Single(v => v.Title == "Найсвітліший");
 
-        Assert.True(compact.FacadeRatio <= sunny.FacadeRatio * 1.0001 || compact.FacadeRatio <= yard.FacadeRatio * 1.0001);
-        Assert.True(yard.Coverage <= compact.Coverage + 1e-9 || yard.Coverage <= sunny.Coverage + 1e-9);
+            Assert.True(compact.EnvelopeRatio <= Math.Min(sunny.EnvelopeRatio, yard.EnvelopeRatio) + 1e-9);
+            Assert.True(sunny.DaylitShare >= compact.DaylitShare - 1e-9);
+            Assert.True(yard.Coverage <= Math.Min(compact.Coverage, sunny.Coverage) + 1e-9);
+        }
     }
 
     [Fact]

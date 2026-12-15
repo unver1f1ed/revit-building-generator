@@ -15,6 +15,8 @@ internal static class Coloring
 {
     private const string NoBuildMessage = "Спершу побудуй будівлю.";
 
+    private const int GlassTransparency = 20;
+
     private static BuildRecord? _last;
 
     public static void Remember(Document doc, BuildingLayout layout, List<List<WallRecord>> walls, ElementId viewId) =>
@@ -66,6 +68,8 @@ internal static class Coloring
                     ?? throw new BuildFailure("У проєкті немає суцільної заливки для розфарбування.");
         }
 
+        SetLook(view, colors is not null);
+
         var count = 0;
         for (var i = 0; i < record.Walls.Count; i++)
         {
@@ -85,12 +89,12 @@ internal static class Coloring
 
                 var rgb = colors[i][j];
                 var color = new Color(rgb.R, rgb.G, rgb.B);
-                view.SetElementOverrides(wall.Id, Overrides(solid!, color, false));
-                // The wall override does not reach curtain panels. Glass gets an almost opaque look to show the color.
-                var panelSettings = wall.Panels.Count > 0 ? Overrides(solid!, color, true) : null;
+                var settings = Overrides(solid!, color);
+                view.SetElementOverrides(wall.Id, settings);
+                // The wall override does not reach curtain panels.
                 foreach (var panel in wall.Panels)
                 {
-                    view.SetElementOverrides(panel, panelSettings!);
+                    view.SetElementOverrides(panel, settings);
                 }
 
                 count++;
@@ -101,15 +105,41 @@ internal static class Coloring
         return count;
     }
 
-    private static OverrideGraphicSettings Overrides(ElementId solid, Color color, bool opaque)
+    /// <summary>
+    /// Color maps use flat opaque colors: shading and glass reflections would change them,
+    /// and a wall could not be compared with the legend. The plain look is shaded with clear glass.
+    /// </summary>
+    public static void SetLook(View view, bool colored)
     {
-        var settings = new OverrideGraphicSettings()
+        try
+        {
+            view.DisplayStyle = colored ? DisplayStyle.FlatColors : DisplayStyle.ShadingWithEdges;
+            var glass = new OverrideGraphicSettings();
+            var walls = new OverrideGraphicSettings();
+            if (!colored)
+            {
+                glass.SetSurfaceTransparency(GlassTransparency);
+                // Template walls are dark gray. Applies to this view only.
+                if (FindSolidFill(view.Document) is { } solid)
+                {
+                    walls = Overrides(solid, new Color(226, 220, 208));
+                }
+            }
+
+            view.SetCategoryOverrides(new ElementId(BuiltInCategory.OST_CurtainWallPanels), glass);
+            view.SetCategoryOverrides(new ElementId(BuiltInCategory.OST_Walls), walls);
+        }
+        catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException)
+        {
+            // A view template can control these settings. The colors themselves still work.
+        }
+    }
+
+    private static OverrideGraphicSettings Overrides(ElementId solid, Color color) =>
+        new OverrideGraphicSettings()
             .SetSurfaceForegroundPatternId(solid)
             .SetSurfaceForegroundPatternColor(color)
             .SetSurfaceForegroundPatternVisible(true);
-        // 0 is "no override"; 1 percent is the closest to opaque that the API accepts.
-        return opaque ? settings.SetSurfaceTransparency(1) : settings;
-    }
 
     private static ElementId? FindSolidFill(Document doc)
     {

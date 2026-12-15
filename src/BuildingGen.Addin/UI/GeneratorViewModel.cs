@@ -24,6 +24,8 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
     private FacadeStyle _facade;
     private BuildingUse _use;
     private BuildingParameters? _lastRequested;
+    private BuildingParameters? _lastInput;
+    private bool _lastIsDraft;
     private IReadOnlyList<string> _validationErrors = [];
     private string? _buildError;
     private IReadOnlyList<string> _warnings = [];
@@ -174,7 +176,7 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
             if (!Set(ref _liveMode, value))
                 return;
             if (value)
-                Build();
+                ScheduleLiveBuild();
             else
                 _liveTimer.Stop();
         }
@@ -326,8 +328,16 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
     private void OnLiveTick(object? sender, EventArgs e)
     {
         _liveTimer.Stop();
-        if (_liveMode && !HasErrors)
-            Build();
+        if (!_liveMode || HasErrors)
+            return;
+
+        // Cutting windows takes most of the build time, so moving a slider shows a draft with plain walls.
+        // A change of the facade itself is always built in full.
+        var p = Parameters;
+        if (p == _lastInput)
+            return;
+        var sameFacade = _lastInput is { } last && last.Facade == p.Facade && last.WindowStep == p.WindowStep;
+        Build(draft: sameFacade && p.Facade != FacadeStyle.Solid);
     }
 
     private void Revalidate()
@@ -336,7 +346,9 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
         BuildCommand.RaiseCanExecuteChanged();
     }
 
-    private void Build()
+    private void Build() => Build(draft: false);
+
+    private void Build(bool draft)
     {
         _liveTimer.Stop();
         _displayTimer.Stop();
@@ -344,6 +356,10 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
             return;
         var parameters = Parameters;
         var display = CurrentDisplay;
+        _lastInput = parameters;
+        if (draft)
+            parameters = parameters with { Facade = FacadeStyle.Solid };
+        _lastIsDraft = draft;
         _lastRequested = parameters;
         Send(() => _service.RequestBuild(parameters, display));
     }
@@ -351,6 +367,7 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
     private void Clear()
     {
         _liveTimer.Stop();
+        _lastInput = null;
         Send(_service.RequestClear);
     }
 
@@ -377,10 +394,10 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
         // Recoloring answers carry no floors or area and must not touch the build notes.
         if (result.Action == BuildAction.Display)
         {
-            if (result.Error is not null)
-                BuildError = result.Error;
-            else
-                StatusText = "Кольори оновлено.";
+            BuildError = result.Error;
+            StatusText = result.Error is not null
+                ? "Кольори не змінено."
+                : string.Join(" ", ["Кольори оновлено.", .. result.Warnings ?? []]);
             return;
         }
 
@@ -388,6 +405,7 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
         Warnings = result.Warnings ?? [];
         if (result.Error is not null)
         {
+            _lastInput = null;
             StatusText = result.Action == BuildAction.Clear
                 ? "Очищення не виконано."
                 : "Будівлю не побудовано. Попередня модель лишилась без змін.";
@@ -407,7 +425,9 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
             FloorsText = result.Floors.ToString(CultureInfo.InvariantCulture);
             AreaText = result.TotalArea.ToString("N0", Uk) + " м²";
             ElementsText = result.ElementCount.ToString(CultureInfo.InvariantCulture);
-            StatusText = "Будівлю побудовано.";
+            StatusText = _lastIsDraft
+                ? "Чернетка без вікон і скла. Натисни «Побудувати» для повного фасаду."
+                : "Будівлю побудовано.";
             OnModelBuilt(_lastRequested);
         }
         ElapsedText = result.ElapsedMs.ToString(CultureInfo.InvariantCulture) + " мс";
