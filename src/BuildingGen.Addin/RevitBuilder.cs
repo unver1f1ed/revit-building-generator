@@ -102,12 +102,16 @@ internal static class RevitBuilder
     {
         Try(() => view.DisplayStyle = DisplayStyle.ShadingWithEdges);
         Try(() => view.DetailLevel = ViewDetailLevel.Medium);
-        Try(() =>
+        // Long level lines and template scope boxes would make the zoom too wide.
+        Hide(BuiltInCategory.OST_Levels);
+        Hide(BuiltInCategory.OST_VolumeOfInterest);
+
+        void Hide(BuiltInCategory category) => Try(() =>
         {
-            var levels = new ElementId(BuiltInCategory.OST_Levels);
-            if (view.CanCategoryBeHidden(levels))
+            var id = new ElementId(category);
+            if (view.CanCategoryBeHidden(id))
             {
-                view.SetCategoryHidden(levels, true);
+                view.SetCategoryHidden(id, true);
             }
         });
 
