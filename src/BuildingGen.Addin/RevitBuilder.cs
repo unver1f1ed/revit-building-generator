@@ -1,0 +1,465 @@
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
+using Autodesk.Revit.UI;
+using BuildingGen.Core;
+
+namespace BuildingGen.Addin;
+
+/// <summary>A problem the user can understand. The message is shown in the window as is.</summary>
+internal sealed class BuildFailure(string message) : Exception(message);
+
+internal sealed record BuildOutcome(int ElementCount, IReadOnlyList<string> Warnings);
+
+/// <summary>All Revit API calls that create or delete the generated building.</summary>
+internal static class RevitBuilder
+{
+    internal const string Mark = "AECGEN";
+    private const string LevelPrefix = "GEN Поверх ";
+    private const string GridPrefix = "GEN-";
+    private const string ViewName = "GEN 3D";
+
+    // Base level, top level, base offset, top offset. Structural columns normally use the first set.
+    private static readonly (BuiltInParameter BaseLevel, BuiltInParameter TopLevel, BuiltInParameter BaseOffset, BuiltInParameter TopOffset)[] ColumnParameterSets =
+    [
+        (BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, BuiltInParameter.FAMILY_TOP_LEVEL_PARAM,
+            BuiltInParameter.FAMILY_BASE_LEVEL_OFFSET_PARAM, BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM),
+        (BuiltInParameter.SCHEDULE_BASE_LEVEL_PARAM, BuiltInParameter.SCHEDULE_TOP_LEVEL_PARAM,
+            BuiltInParameter.SCHEDULE_BASE_LEVEL_OFFSET_PARAM, BuiltInParameter.SCHEDULE_TOP_LEVEL_OFFSET_PARAM)
+    ];
+
+    public static BuildOutcome Build(UIDocument uiDoc, BuildingParameters p, BuildingLayout layout)
+    {
+        var doc = uiDoc.Document;
+        var warnings = new List<string>();
+        var count = 0;
+        ElementId viewId = ElementId.InvalidElementId;
+
+        InGroup(doc, "Генератор будівлі: побудова", () =>
+        {
+            InTransaction(doc, "Видалення попередньої будівлі", () => DeleteGenerated(doc));
+            InTransaction(doc, "Побудова будівлі", () => count = Create(doc, p, layout, warnings));
+            InTransaction(doc, "Вид GEN 3D", () => viewId = EnsureView(doc));
+            return 0;
+        });
+
+        // The active view can change only when no transaction is open, so this runs after the group is closed.
+        try
+        {
+            ShowView(uiDoc, viewId);
+        }
+        catch (Exception ex)
+        {
+            warnings.Add("Будівлю побудовано, але вид GEN 3D не вдалося відкрити: " + ex.Message);
+        }
+
+        return new BuildOutcome(count, warnings);
+    }
+
+    public static int Clear(Document doc) =>
+        InGroup(doc, "Генератор будівлі: очищення", () =>
+        {
+            var count = 0;
+            InTransaction(doc, "Видалення будівлі", () => count = DeleteGenerated(doc));
+            return count;
+        });
+
+    private static ElementId EnsureView(Document doc)
+    {
+        var views = new FilteredElementCollector(doc)
+            .OfCategory(BuiltInCategory.OST_Views)
+            .WhereElementIsNotElementType()
+            .Cast<View>()
+            .ToList();
+
+        for (var n = 1;; n++)
+        {
+            var name = n == 1 ? ViewName : ViewName + " " + n;
+            var existing = views.FirstOrDefault(v => v.Name == name);
+            if (existing is View3D { IsTemplate: false, IsPerspective: false })
+            {
+                return existing.Id;
+            }
+
+            if (existing is not null)
+            {
+                continue;
+            }
+
+            var viewType = new FilteredElementCollector(doc)
+                .OfClass(typeof(ViewFamilyType))
+                .Cast<ViewFamilyType>()
+                .FirstOrDefault(t => t.ViewFamily == ViewFamily.ThreeDimensional)
+                ?? throw new BuildFailure("У проєкті немає типу 3D-виду.");
+            var view = View3D.CreateIsometric(doc, viewType.Id);
+            view.Name = name;
+            StyleView(view);
+            return view.Id;
+        }
+    }
+
+    /// <summary>Demo look for a new view. Each setting is skipped if a view template controls it.</summary>
+    private static void StyleView(View3D view)
+    {
+        Try(() => view.DisplayStyle = DisplayStyle.ShadingWithEdges);
+        Try(() => view.DetailLevel = ViewDetailLevel.Medium);
+        Try(() =>
+        {
+            var levels = new ElementId(BuiltInCategory.OST_Levels);
+            if (view.CanCategoryBeHidden(levels))
+            {
+                view.SetCategoryHidden(levels, true);
+            }
+        });
+
+        static void Try(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception)
+            {
+                // Cosmetic only: a view template may forbid the change.
+            }
+        }
+    }
+
+    private static void ShowView(UIDocument uiDoc, ElementId viewId)
+    {
+        if (uiDoc.Document.GetElement(viewId) is not View view)
+        {
+            return;
+        }
+
+        if (uiDoc.ActiveView?.Id != viewId)
+        {
+            uiDoc.ActiveView = view;
+        }
+
+        uiDoc.RefreshActiveView();
+        foreach (var uiView in uiDoc.GetOpenUIViews())
+        {
+            if (uiView.ViewId == viewId)
+            {
+                uiView.ZoomToFit();
+                break;
+            }
+        }
+    }
+
+    private static int Create(Document doc, BuildingParameters p, BuildingLayout layout, List<string> warnings)
+    {
+        var wallType = FindWallType(doc);
+        var floorType = FindFloorType(doc);
+        var column = FindColumnSymbol(doc);
+        var height = Feet(p.FloorHeight);
+        var count = 0;
+
+        var levels = new List<Level>(layout.LevelElevations.Count);
+        for (var i = 0; i < layout.LevelElevations.Count; i++)
+        {
+            var level = Level.Create(doc, Feet(layout.LevelElevations[i]));
+            level.Name = LevelPrefix + (i + 1);
+            levels.Add(level);
+        }
+
+        count += levels.Count;
+
+        foreach (var level in levels)
+        {
+            var z = level.Elevation;
+            for (var i = 0; i < layout.Outline.Count; i++)
+            {
+                var a = layout.Outline[i];
+                var b = layout.Outline[(i + 1) % layout.Outline.Count];
+                var line = Line.CreateBound(Point(a, z), Point(b, z));
+                MarkElement(Wall.Create(doc, line, wallType.Id, level.Id, height, 0, false, false));
+                count++;
+            }
+
+            MarkElement(CreateSlab(doc, layout, floorType, level, 0));
+            count++;
+        }
+
+        // Roof slab sits on the last level, one floor height above it.
+        MarkElement(CreateSlab(doc, layout, floorType, levels[^1], height));
+        count++;
+
+        var topElevation = levels[^1].Elevation + height;
+        foreach (var axis in layout.Axes)
+        {
+            var line = Line.CreateBound(Point(axis.Start, 0), Point(axis.End, 0));
+            var grid = Grid.Create(doc, line);
+            grid.Name = axis.Name;
+            try
+            {
+                grid.SetVerticalExtents(-Feet(1), topElevation + Feet(1));
+            }
+            catch (Exception)
+            {
+                // Extents only affect how far the grid shows in elevations.
+            }
+
+            count++;
+        }
+
+        if (column is null)
+        {
+            warnings.Add("Колони пропущено: у проєкті немає сімейства колон");
+        }
+        else
+        {
+            count += CreateColumns(doc, layout, column, levels, height, warnings);
+        }
+
+        return count;
+    }
+
+    private static Floor CreateSlab(Document doc, BuildingLayout layout, FloorType type, Level level, double offset)
+    {
+        var loop = new CurveLoop();
+        for (var i = 0; i < layout.Outline.Count; i++)
+        {
+            var a = layout.Outline[i];
+            var b = layout.Outline[(i + 1) % layout.Outline.Count];
+            loop.Append(Line.CreateBound(Point(a, level.Elevation), Point(b, level.Elevation)));
+        }
+
+        var floor = Floor.Create(doc, [loop], type.Id, level.Id);
+        if (offset != 0)
+        {
+            var parameter = floor.get_Parameter(BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM);
+            if (parameter is not { IsReadOnly: false })
+            {
+                throw new BuildFailure("Не вдалося підняти покрівельну плиту: параметр зміщення недоступний.");
+            }
+
+            parameter.Set(offset);
+        }
+
+        return floor;
+    }
+
+    private static int CreateColumns(Document doc, BuildingLayout layout, FamilySymbol symbol, List<Level> levels,
+        double height, List<string> warnings)
+    {
+        if (!symbol.IsActive)
+        {
+            symbol.Activate();
+            doc.Regenerate();
+        }
+
+        var structural = symbol.Category?.BuiltInCategory == BuiltInCategory.OST_StructuralColumns;
+        var structuralType = structural ? StructuralType.Column : StructuralType.NonStructural;
+        var constrained = true;
+        var count = 0;
+
+        for (var i = 0; i < levels.Count; i++)
+        {
+            var level = levels[i];
+            // The top storey has no level above it: the top is the same level plus one floor height.
+            var topLevel = i + 1 < levels.Count ? levels[i + 1] : level;
+            var topOffset = i + 1 < levels.Count ? 0 : height;
+            foreach (var position in layout.Columns)
+            {
+                var column = doc.Create.NewFamilyInstance(Point(position, level.Elevation), symbol, level, structuralType);
+                MarkElement(column);
+                constrained &= SetColumnHeight(column, level.Id, topLevel.Id, topOffset);
+                count++;
+            }
+        }
+
+        if (!constrained)
+        {
+            warnings.Add("Висоту колон не вдалося задати через рівні: колони мають висоту за замовчуванням");
+        }
+
+        return count;
+    }
+
+    private static bool SetColumnHeight(FamilyInstance column, ElementId baseLevel, ElementId topLevel, double topOffset)
+    {
+        foreach (var set in ColumnParameterSets)
+        {
+            var top = column.get_Parameter(set.TopLevel);
+            var topShift = column.get_Parameter(set.TopOffset);
+            if (top is null || top.IsReadOnly || topShift is null || topShift.IsReadOnly)
+            {
+                continue;
+            }
+
+            var baseParameter = column.get_Parameter(set.BaseLevel);
+            if (baseParameter is { IsReadOnly: false })
+            {
+                baseParameter.Set(baseLevel);
+            }
+
+            var baseShift = column.get_Parameter(set.BaseOffset);
+            if (baseShift is { IsReadOnly: false })
+            {
+                baseShift.Set(0.0);
+            }
+
+            top.Set(topLevel);
+            topShift.Set(topOffset);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Deletes everything generated earlier and returns how many elements it found.</summary>
+    private static int DeleteGenerated(Document doc)
+    {
+        var commentsId = new ElementId(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
+        var marked = new FilteredElementCollector(doc)
+            .WhereElementIsNotElementType()
+            .WherePasses(new ElementParameterFilter(ParameterFilterRuleFactory.CreateEqualsRule(commentsId, Mark)))
+            .ToElementIds()
+            .ToList();
+        var levels = new FilteredElementCollector(doc)
+            .OfClass(typeof(Level))
+            .Where(e => e.Name.StartsWith(LevelPrefix, StringComparison.Ordinal))
+            .Select(e => e.Id)
+            .ToList();
+
+        var grids = new FilteredElementCollector(doc)
+            .OfClass(typeof(Grid))
+            .Where(e => e.Name.StartsWith(GridPrefix, StringComparison.Ordinal))
+            .Select(e => e.Id)
+            .ToList();
+
+        // Deleting a level can remove dependent elements, so each step skips ids that are already gone.
+        DeleteExisting(doc, marked);
+        DeleteExisting(doc, levels);
+        DeleteExisting(doc, grids);
+        return marked.Count + levels.Count + grids.Count;
+    }
+
+    private static void DeleteExisting(Document doc, List<ElementId> ids)
+    {
+        var alive = ids.Where(id => doc.GetElement(id) is not null).ToList();
+        if (alive.Count > 0)
+        {
+            doc.Delete(alive);
+        }
+    }
+
+    private static WallType FindWallType(Document doc)
+    {
+        var types = new FilteredElementCollector(doc)
+            .OfClass(typeof(WallType))
+            .Cast<WallType>()
+            .Where(t => t.Kind == WallKind.Basic)
+            .ToList();
+        return types.FirstOrDefault(t => t.Name.Contains("Generic", StringComparison.OrdinalIgnoreCase))
+               ?? types.FirstOrDefault()
+               ?? throw new BuildFailure("У проєкті немає типу стіни. Додай базовий тип стіни і спробуй ще раз.");
+    }
+
+    private static FloorType FindFloorType(Document doc) =>
+        new FilteredElementCollector(doc)
+            .OfClass(typeof(FloorType))
+            .Cast<FloorType>()
+            .FirstOrDefault(t => !t.IsFoundationSlab)
+        ?? throw new BuildFailure("У проєкті немає типу перекриття. Додай тип перекриття і спробуй ще раз.");
+
+    /// <summary>First activated structural column symbol, then any structural one, then architectural columns.</summary>
+    private static FamilySymbol? FindColumnSymbol(Document doc)
+    {
+        foreach (var category in new[] { BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_Columns })
+        {
+            var symbols = new FilteredElementCollector(doc)
+                .OfCategory(category)
+                .OfClass(typeof(FamilySymbol))
+                .Cast<FamilySymbol>()
+                .ToList();
+            var symbol = symbols.FirstOrDefault(s => s.IsActive) ?? symbols.FirstOrDefault();
+            if (symbol is not null)
+            {
+                return symbol;
+            }
+        }
+
+        return null;
+    }
+
+    private static void MarkElement(Element element)
+    {
+        var comments = element.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
+        if (comments is not { IsReadOnly: false })
+        {
+            throw new BuildFailure("Не вдалося позначити елемент: параметр Comments недоступний.");
+        }
+
+        comments.Set(Mark);
+    }
+
+    private static double Feet(double meters) => UnitUtils.ConvertToInternalUnits(meters, UnitTypeId.Meters);
+
+    private static XYZ Point(PlanPoint p, double z) => new(Feet(p.X), Feet(p.Y), z);
+
+    private static T InGroup<T>(Document doc, string name, Func<T> work)
+    {
+        using var group = new TransactionGroup(doc, name);
+        group.Start();
+        try
+        {
+            var result = work();
+            if (group.Assimilate() != TransactionStatus.Committed)
+            {
+                throw new BuildFailure("Revit не зміг зафіксувати зміни. Модель не змінено.");
+            }
+
+            return result;
+        }
+        catch (Exception)
+        {
+            if (group.GetStatus() == TransactionStatus.Started)
+            {
+                try
+                {
+                    group.RollBack();
+                }
+                catch (Exception)
+                {
+                    // Keep the original error.
+                }
+            }
+
+            throw;
+        }
+    }
+
+    private static void InTransaction(Document doc, string name, Action action)
+    {
+        var cleaner = new FailureCleaner();
+        using var transaction = new Transaction(doc, name);
+        var options = transaction.GetFailureHandlingOptions();
+        options.SetFailuresPreprocessor(cleaner);
+        options.SetClearAfterRollback(true);
+        options.SetForcedModalHandling(false);
+        transaction.SetFailureHandlingOptions(options);
+        transaction.Start();
+        try
+        {
+            action();
+        }
+        catch (Exception)
+        {
+            if (transaction.GetStatus() == TransactionStatus.Started)
+            {
+                transaction.RollBack();
+            }
+
+            throw;
+        }
+
+        if (transaction.Commit() != TransactionStatus.Committed)
+        {
+            throw new BuildFailure(cleaner.ErrorText is null
+                ? "Revit відхилив зміни. Модель не змінено."
+                : "Revit відхилив побудову: " + cleaner.ErrorText + ". Модель не змінено.");
+        }
+    }
+}
