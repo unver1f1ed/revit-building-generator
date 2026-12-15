@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:BuildingGen.Addin.UI"
         Title="Генератор будівлі"
-        Width="900" Height="700" MinWidth="460" MinHeight="420"
+        Width="900" Height="732" MinWidth="460" MinHeight="420"
         FontFamily="Segoe UI" FontSize="14"
         Background="#F3F5F8" Foreground="#1B2430"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
@@ -164,7 +164,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="Box" Margin="2" Padding="6,5" CornerRadius="8"
+                        <Border x:Name="Box" Margin="2" Padding="3,5" CornerRadius="8"
                                 Background="#EEF2F8" BorderBrush="Transparent" BorderThickness="1">
                             <ContentPresenter HorizontalAlignment="Center" TextElement.FontWeight="SemiBold"/>
                         </Border>
@@ -186,6 +186,9 @@
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="ItemContainerStyle" Value="{StaticResource ShapeItem}"/>
+            <!-- All buttons share the width: a scroll bar inside the row would only take its height. -->
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled"/>
             <Setter Property="ItemsPanel">
                 <Setter.Value>
                     <ItemsPanelTemplate>
@@ -550,9 +553,21 @@
                             <StackPanel>
                                 <ContentControl Content="{Binding Floors}" ContentTemplate="{StaticResource FieldRow}"/>
                                 <ContentControl Content="{Binding FloorHeight}" ContentTemplate="{StaticResource FieldRow}"/>
-                                <ListBox Style="{StaticResource Segmented}" Margin="-2,4,-2,3"
-                                         ItemsSource="{Binding ShapeOptions}" DisplayMemberPath="Title"
-                                         SelectedValuePath="Shape" SelectedValue="{Binding Shape}"/>
+                                <TextBlock Margin="0,4,0,0">
+                                    <Run Text="Контур: "/><Run Text="{Binding ShapeTitle, Mode=OneWay}" FontWeight="SemiBold"/>
+                                </TextBlock>
+                                <ListBox Style="{StaticResource Segmented}" Margin="-2,2,-2,3"
+                                         ItemsSource="{Binding ShapeOptions}"
+                                         SelectedValuePath="Shape" SelectedValue="{Binding Shape}">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="Transparent" ToolTip="{Binding Title}">
+                                                <Polygon Width="26" Height="20" Points="{Binding Points}"
+                                                         Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"/>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
                                 <ContentControl Content="{Binding Width}" ContentTemplate="{StaticResource FieldRow}"/>
                                 <ContentControl Content="{Binding Length}" ContentTemplate="{StaticResource FieldRow}"/>
                                 <ContentControl Content="{Binding WingWidth}" ContentTemplate="{StaticResource FieldRow}"/>

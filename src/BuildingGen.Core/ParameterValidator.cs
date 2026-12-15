@@ -27,7 +27,12 @@ public static class ParameterValidator
         if (IsFinite(p.GridStepY) && IsFinite(p.Length) && p.GridStepY > p.Length + Tol)
             errors.Add($"Крок колон по Y ({Fmt(p.GridStepY)} м) більший за довжину будівлі ({Fmt(p.Length)} м).");
 
-        if (p.Shape != FootprintShape.Rectangle)
+        if (!Enum.IsDefined(p.Shape))
+        {
+            errors.Add("Форма контуру: невідоме значення.");
+            return errors;
+        }
+        if (Footprint.HasWings(p.Shape))
             CheckWing(errors, p);
 
         CheckRange(errors, "Звуження", p.TaperPercent, 0, ParameterLimits.MaxTaperPercent, " %");
@@ -54,9 +59,10 @@ public static class ParameterValidator
             return;
         }
 
-        if (p.WingWidth < ParameterLimits.MinWingWidth - Tol)
+        var (min, max) = Footprint.WingRange(p.Shape, p.Width, p.Length);
+        if (p.WingWidth < min - Tol)
         {
-            errors.Add($"Ширина крила: не менше {Fmt(ParameterLimits.MinWingWidth)} м.");
+            errors.Add($"Ширина крила: не менше {Fmt(min)} м.");
             return;
         }
 
@@ -64,20 +70,19 @@ public static class ParameterValidator
             return;
 
         var clearance = ParameterLimits.MinWingClearance;
-        if (p.Shape == FootprintShape.L)
-        {
-            var max = Math.Min(p.Width, p.Length) - clearance;
-            if (p.WingWidth > max + Tol)
-                errors.Add($"Ширина крила для L-подібної форми: не більше {Fmt(max)} м " +
-                           $"(на {Fmt(clearance)} м менша за ширину і довжину).");
-        }
+        if (p.WingWidth <= max + Tol)
+            return;
+
+        if (max < min - Tol)
+            errors.Add($"{Footprint.Title(p.Shape)} форма не вміщається в ці розміри. Збільш ширину або довжину.");
+        else if (p.Shape == FootprintShape.L)
+            errors.Add($"Ширина крила для L-подібної форми: не більше {Fmt(max)} м " +
+                       $"(на {Fmt(clearance)} м менша за ширину і довжину).");
+        else if (p.Shape == FootprintShape.U)
+            errors.Add($"Ширина крила для U-подібної форми: не більше {Fmt(max)} м " +
+                       $"(між крилами лишається щонайменше {Fmt(clearance)} м).");
         else
-        {
-            var max = Math.Min((p.Width - clearance) / 2, p.Length - clearance);
-            if (p.WingWidth > max + Tol)
-                errors.Add($"Ширина крила для U-подібної форми: не більше {Fmt(max)} м " +
-                           $"(між крилами лишається щонайменше {Fmt(clearance)} м).");
-        }
+            errors.Add($"Ширина крила для форми \"{Footprint.Title(p.Shape)}\": не більше {Fmt(max)} м за цих розмірів.");
     }
 
     private static void CheckRange(List<string> errors, string name, double value, double min, double max,
@@ -97,7 +102,7 @@ public static class ParameterValidator
             return;
 
         double narrow;
-        if (p.Shape == FootprintShape.Rectangle)
+        if (!Footprint.HasWings(p.Shape))
             narrow = Math.Min(p.Width, p.Length);
         else if (IsFinite(p.WingWidth))
             narrow = p.WingWidth;

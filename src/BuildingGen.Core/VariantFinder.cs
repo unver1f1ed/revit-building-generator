@@ -179,7 +179,7 @@ public static class VariantFinder
     private static double SunHours(Candidate c, double latitude)
     {
         // Only the middle floor and the floors above it can matter: rays climb. Walls are plain, windows do not shade.
-        var outline = LayoutCalculator.BuildOutline(ToParameters(c));
+        var outline = Footprint.Outline(ToParameters(c));
         var walls = outline
             .Select((start, i) => new WallSegment(start, outline[(i + 1) % outline.Length], WallFill.Solid, []))
             .ToList();
@@ -226,7 +226,7 @@ public static class VariantFinder
 
     private static Plan Measure(FootprintShape shape, double width, double length, double wing)
     {
-        // Same formulas as LayoutCalculator, they are covered by tests against the real outline.
+        // Same formulas as Footprint, they are covered by tests against the real outline.
         return shape switch
         {
             FootprintShape.Rectangle => new Plan(shape, width, length, wing, width * length, 2 * (width + length)),

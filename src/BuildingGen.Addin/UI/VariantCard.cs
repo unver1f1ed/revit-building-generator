@@ -23,12 +23,8 @@ public sealed class VariantCard
         var p = variant.Parameters;
 
         Title = variant.Title;
-        ShapeText = p.Shape switch
-        {
-            FootprintShape.Rectangle => $"Прямокутник {Num(p.Width)} на {Num(p.Length)} м",
-            FootprintShape.L => $"L-подібна {Num(p.Width)} на {Num(p.Length)} м, крило {Num(p.WingWidth)} м",
-            _ => $"U-подібна {Num(p.Width)} на {Num(p.Length)} м, крило {Num(p.WingWidth)} м",
-        };
+        ShapeText = $"{Footprint.Title(p.Shape)} {Num(p.Width)} на {Num(p.Length)} м"
+                    + (Footprint.HasWings(p.Shape) ? $", крило {Num(p.WingWidth)} м" : "");
         FloorsText = $"{p.Floors} {FloorsWord(p.Floors)}, {variant.TotalArea.ToString("N0", Uk)} м²";
         DetailsText = $"Займає {variant.Coverage * 100:0} % ділянки, денне світло на {variant.DaylitShare * 100:0} % площі";
 

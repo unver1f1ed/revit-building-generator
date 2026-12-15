@@ -1,9 +1,30 @@
 using System.Globalization;
+using System.Windows;
+using System.Windows.Media;
 using BuildingGen.Core;
 
 namespace BuildingGen.Addin.UI;
 
-public sealed record ShapeOption(FootprintShape Shape, string Title);
+/// <param name="Points">Small plan for the button.</param>
+public sealed record ShapeOption(FootprintShape Shape, string Title, PointCollection Points)
+{
+    private const double IconWidth = 26;
+    private const double IconHeight = 20;
+
+    public static ShapeOption Create(FootprintShape shape)
+    {
+        var outline = Footprint.Outline(new BuildingParameters
+        {
+            Shape = shape, Width = IconWidth, Length = IconHeight, WingWidth = 6.5
+        });
+        var points = new PointCollection(outline.Select(p => new Point(p.X, IconHeight - p.Y)));
+        points.Freeze();
+        return new ShapeOption(shape, Footprint.Title(shape), points);
+    }
+
+    /// <summary>Read by screen readers.</summary>
+    public override string ToString() => Title;
+}
 
 public sealed record FacadeOption(FacadeStyle Style, string Title);
 
@@ -177,12 +198,9 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
 
     private static bool FacadeUsesWindows(FacadeStyle style) => style is FacadeStyle.Windows or FacadeStyle.Mixed;
 
-    public IReadOnlyList<ShapeOption> ShapeOptions { get; } =
-    [
-        new(FootprintShape.Rectangle, "Прямокутник"),
-        new(FootprintShape.L, "L-подібна"),
-        new(FootprintShape.U, "U-подібна"),
-    ];
+    public IReadOnlyList<ShapeOption> ShapeOptions { get; } = Footprint.All.Select(ShapeOption.Create).ToList();
+
+    public string ShapeTitle => Footprint.Title(_shape);
 
     public FootprintShape Shape
     {
@@ -191,8 +209,28 @@ public sealed partial class GeneratorViewModel : NotifyObject, IDisposable
         {
             if (!Set(ref _shape, value))
                 return;
-            WingWidth.IsVisible = value != FootprintShape.Rectangle;
+            Raise(nameof(ShapeTitle));
+            WingWidth.IsVisible = Footprint.HasWings(value);
+            if (_suspend == 0)
+                FitWing();
             OnParameterChanged();
+        }
+    }
+
+    /// <summary>A wing that suits one shape can be too wide for another one: a new shape must be valid at once.</summary>
+    private void FitWing()
+    {
+        var (min, max) = Footprint.WingRange(_shape, Width.Value, Length.Value);
+        if (!Footprint.HasWings(_shape) || !(min <= max) || (WingWidth.Value >= min && WingWidth.Value <= max))
+            return;
+        _suspend++;
+        try
+        {
+            WingWidth.Value = WingWidth.Value < min ? min : Math.Max(min, Math.Floor(max));
+        }
+        finally
+        {
+            _suspend--;
         }
     }
 

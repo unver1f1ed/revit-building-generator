@@ -75,5 +75,17 @@ public static class Presets
             WindowStep = 3,
             Use = BuildingUse.Residential,
         }),
+        new("Кругла", "Кругла вежа 16 поверхів", new BuildingParameters
+        {
+            Floors = 16,
+            FloorHeight = 3.4,
+            Shape = FootprintShape.Round,
+            Width = 30,
+            Length = 30,
+            GridStepX = 6,
+            GridStepY = 6,
+            Facade = FacadeStyle.Glass,
+            Use = BuildingUse.Mixed,
+        }),
     ];
 }

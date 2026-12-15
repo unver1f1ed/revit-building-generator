@@ -363,9 +363,11 @@ public static class BuildingDetails
         // The entrance is in the middle of the first edge, which faces south. The path starts at the last step.
         var door = (outline[0].X + outline[1].X) / 2;
         var start = outline[0].Y - 1.4;
-        result.Add(new DetailPrism(DetailMaterial.Paving, Rectangle(door - 1.5, south, door + 1.5, start), z, z + 0.05));
+        // Slightly higher than the paving: in the court of an H they overlap.
+        result.Add(new DetailPrism(DetailMaterial.Paving, Rectangle(door - 1.5, south, door + 1.5, start), z, z + 0.06));
         var hedge = start - 2.2;
-        foreach (var (a, b) in new[] { (outline[0].X, door - 2.6), (door + 2.6, outline[1].X) })
+        var side = outline.Any(v => v.Y < hedge) ? 1.8 : 0;
+        foreach (var (a, b) in new[] { (outline[0].X + side, door - 2.6), (door + 2.6, outline[1].X - side) })
             if (b - a > 1)
                 result.Add(new DetailPrism(DetailMaterial.Foliage, Rectangle(a, hedge - 0.35, b, hedge + 0.35), z, z + 0.8));
         return result;

@@ -4,7 +4,15 @@ public enum FootprintShape
 {
     Rectangle,
     L,
-    U
+    U,
+    T,
+    H,
+    Cross,
+    Z,
+    Hexagon,
+
+    /// <summary>Circle or ellipse made of flat walls.</summary>
+    Round
 }
 
 public enum FacadeStyle
@@ -48,7 +56,7 @@ public sealed record BuildingParameters
     /// <summary>Size along Y.</summary>
     public double Length { get; init; } = 18;
 
-    /// <summary>Wing width, used by L and U shapes only.</summary>
+    /// <summary>Wing width, used only by the shapes that have wings.</summary>
     public double WingWidth { get; init; } = 6;
 
     public double GridStepX { get; init; } = 6;

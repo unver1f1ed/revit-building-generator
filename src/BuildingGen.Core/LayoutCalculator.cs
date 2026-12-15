@@ -10,7 +10,7 @@ public static class LayoutCalculator
         if (errors.Count > 0)
             throw new ArgumentException(string.Join(Environment.NewLine, errors), nameof(parameters));
 
-        var outline = BuildOutline(parameters);
+        var outline = Footprint.Outline(parameters);
         var elevations = new double[parameters.Floors];
         for (var i = 0; i < elevations.Length; i++)
             elevations[i] = i * parameters.FloorHeight;
@@ -35,7 +35,7 @@ public static class LayoutCalculator
                 columns.Add(point);
         }
 
-        var floorArea = Area(parameters);
+        var floorArea = Footprint.Area(parameters);
         var floors = BuildFloors(parameters, outline, columns, elevations, floorArea);
         return new BuildingLayout(outline, elevations, axes, columns, floorArea, floors.Sum(f => f.Area))
         {
@@ -230,22 +230,4 @@ public static class LayoutCalculator
             name = (char)('A' + (n - 1) % 26) + name;
         return name;
     }
-
-    internal static PlanPoint[] BuildOutline(BuildingParameters p)
-    {
-        double w = p.Width, l = p.Length, t = p.WingWidth;
-        return p.Shape switch
-        {
-            FootprintShape.Rectangle => [new(0, 0), new(w, 0), new(w, l), new(0, l)],
-            FootprintShape.L => [new(0, 0), new(w, 0), new(w, t), new(t, t), new(t, l), new(0, l)],
-            _ => [new(0, 0), new(w, 0), new(w, l), new(w - t, l), new(w - t, t), new(t, t), new(t, l), new(0, l)],
-        };
-    }
-
-    private static double Area(BuildingParameters p) => p.Shape switch
-    {
-        FootprintShape.Rectangle => p.Width * p.Length,
-        FootprintShape.L => p.Width * p.WingWidth + (p.Length - p.WingWidth) * p.WingWidth,
-        _ => p.Width * p.Length - (p.Width - 2 * p.WingWidth) * (p.Length - p.WingWidth),
-    };
 }
