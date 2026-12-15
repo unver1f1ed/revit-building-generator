@@ -8,7 +8,7 @@ namespace BuildingGen.Addin;
 /// <summary>A problem the user can understand. The message is shown in the window as is.</summary>
 internal sealed class BuildFailure(string message) : Exception(message);
 
-internal sealed record BuildOutcome(int ElementCount, IReadOnlyList<string> Warnings);
+internal sealed record BuildOutcome(int ElementCount, IReadOnlyList<string> Warnings, List<List<WallRecord>> Walls);
 
 /// <summary>All Revit API calls that create or delete the generated building.</summary>
 internal static class RevitBuilder
@@ -27,20 +27,40 @@ internal static class RevitBuilder
             BuiltInParameter.SCHEDULE_BASE_LEVEL_OFFSET_PARAM, BuiltInParameter.SCHEDULE_TOP_LEVEL_OFFSET_PARAM)
     ];
 
-    public static BuildOutcome Build(UIDocument uiDoc, BuildingParameters p, BuildingLayout layout)
+    public static BuildOutcome Build(UIDocument uiDoc, BuildingParameters p, BuildingLayout layout, DisplayOptions display)
     {
         var doc = uiDoc.Document;
         var warnings = new List<string>();
+        var walls = new List<List<WallRecord>>();
         var count = 0;
         ElementId viewId = ElementId.InvalidElementId;
 
+        IReadOnlyList<IReadOnlyList<Rgb>>? colors = null;
+        try
+        {
+            colors = Coloring.Palette(layout, display);
+        }
+        catch (Exception ex)
+        {
+            warnings.Add("Кольори не застосовано: " + ex.Message);
+        }
+
         InGroup(doc, "Генератор будівлі: побудова", () =>
         {
-            InTransaction(doc, "Видалення попередньої будівлі", () => DeleteGenerated(doc));
-            InTransaction(doc, "Побудова будівлі", () => count = Create(doc, p, layout, warnings));
+            InTransaction(doc, "Видалення попередньої будівлі", () => DeleteGenerated(doc, false));
+            InTransaction(doc, "Побудова будівлі", () => count = Create(doc, p, layout, warnings, walls));
             InTransaction(doc, "Вид GEN 3D", () => viewId = EnsureView(doc));
+            if (colors is not null)
+            {
+                // Inside the group, so one undo step removes the building together with its colors.
+                var record = new BuildRecord(doc.CreationGUID, layout, walls, viewId);
+                InTransaction(doc, "Кольори GEN 3D", () => Coloring.Apply(doc, (View)doc.GetElement(viewId), record, colors));
+            }
+
             return 0;
         });
+
+        Coloring.Remember(doc, layout, walls, viewId);
 
         // The active view can change only when no transaction is open, so this runs after the group is closed.
         try
@@ -52,16 +72,31 @@ internal static class RevitBuilder
             warnings.Add("Будівлю побудовано, але вид GEN 3D не вдалося відкрити: " + ex.Message);
         }
 
-        return new BuildOutcome(count, warnings);
+        return new BuildOutcome(count, warnings, walls);
     }
 
-    public static int Clear(Document doc) =>
-        InGroup(doc, "Генератор будівлі: очищення", () =>
+    public static int Clear(Document doc)
+    {
+        var count = InGroup(doc, "Генератор будівлі: очищення", () =>
         {
-            var count = 0;
-            InTransaction(doc, "Видалення будівлі", () => count = DeleteGenerated(doc));
-            return count;
+            var deleted = 0;
+            InTransaction(doc, "Видалення будівлі", () => deleted = DeleteGenerated(doc, true));
+            return deleted;
         });
+        Coloring.Forget();
+        return count;
+    }
+
+    /// <summary>Recolors the last build in GEN 3D. A separate undo step. Does not switch or zoom the view.</summary>
+    public static int Recolor(Document doc, DisplayOptions display)
+    {
+        var record = Coloring.Require(doc);
+        var colors = Coloring.Palette(record.Layout, display);
+        var count = 0;
+        InTransaction(doc, "Кольори GEN 3D",
+            () => count = Coloring.Apply(doc, (View)doc.GetElement(record.ViewId), record, colors));
+        return count;
+    }
 
     private static ElementId EnsureView(Document doc)
     {
@@ -105,6 +140,17 @@ internal static class RevitBuilder
         // Long level lines and template scope boxes would make the zoom too wide.
         Hide(BuiltInCategory.OST_Levels);
         Hide(BuiltInCategory.OST_VolumeOfInterest);
+        Hide(BuiltInCategory.OST_Grids);
+        Try(() => view.SetBackground(ViewDisplayBackground.CreateGradient(
+            new Color(190, 218, 243), new Color(245, 248, 252), new Color(226, 226, 220))));
+        Try(() =>
+        {
+            // Shadows may be read-only in this view: then they are skipped silently.
+            if (view.get_Parameter(BuiltInParameter.GRAPHIC_DISPLAY_OPTIONS_SHADOWS) is { IsReadOnly: false } shadows)
+            {
+                shadows.Set(1);
+            }
+        });
 
         void Hide(BuiltInCategory category) => Try(() =>
         {
@@ -151,45 +197,45 @@ internal static class RevitBuilder
         }
     }
 
-    private static int Create(Document doc, BuildingParameters p, BuildingLayout layout, List<string> warnings)
+    private static int Create(Document doc, BuildingParameters p, BuildingLayout layout, List<string> warnings,
+        List<List<WallRecord>> walls)
     {
+        var watch = BuildTrace.Start();
         var wallType = FindWallType(doc);
         var floorType = FindFloorType(doc);
         var column = FindColumnSymbol(doc);
-        var height = Feet(p.FloorHeight);
+        var floors = layout.Floors;
         var count = 0;
 
-        var levels = new List<Level>(layout.LevelElevations.Count);
-        for (var i = 0; i < layout.LevelElevations.Count; i++)
+        var levels = new List<Level>(floors.Count);
+        for (var i = 0; i < floors.Count; i++)
         {
-            var level = Level.Create(doc, Feet(layout.LevelElevations[i]));
+            var level = Level.Create(doc, Feet(floors[i].Elevation));
             level.Name = LevelPrefix + (i + 1);
             levels.Add(level);
         }
 
         count += levels.Count;
+        BuildTrace.Phase("levels", watch);
 
-        foreach (var level in levels)
+        var facade = FacadeBuilder.Build(doc, p, layout, levels, wallType, warnings);
+        count += facade.Count;
+        walls.AddRange(facade.Walls);
+
+        for (var i = 0; i < floors.Count; i++)
         {
-            var z = level.Elevation;
-            for (var i = 0; i < layout.Outline.Count; i++)
-            {
-                var a = layout.Outline[i];
-                var b = layout.Outline[(i + 1) % layout.Outline.Count];
-                var line = Line.CreateBound(Point(a, z), Point(b, z));
-                MarkElement(Wall.Create(doc, line, wallType.Id, level.Id, height, 0, false, false));
-                count++;
-            }
-
-            MarkElement(CreateSlab(doc, layout, floorType, level, 0));
+            MarkElement(CreateFloorSlab(doc, layout, floorType, levels[i], i));
             count++;
         }
 
+        BuildTrace.Phase("slabs", watch);
+
         // Roof slab sits on the last level, one floor height above it.
-        MarkElement(CreateSlab(doc, layout, floorType, levels[^1], height));
+        var last = floors[^1];
+        MarkElement(CreateSlab(doc, floorType, levels[^1], [OutlineLoop(last.Outline, levels[^1].Elevation)], Feet(last.Height)));
         count++;
 
-        var topElevation = levels[^1].Elevation + height;
+        var topElevation = levels[^1].Elevation + Feet(last.Height);
         foreach (var axis in layout.Axes)
         {
             var line = Line.CreateBound(Point(axis.Start, 0), Point(axis.End, 0));
@@ -207,29 +253,93 @@ internal static class RevitBuilder
             count++;
         }
 
+        BuildTrace.Phase("roof and grids", watch);
+
         if (column is null)
         {
             warnings.Add("Колони пропущено: у проєкті немає сімейства колон");
         }
         else
         {
-            count += CreateColumns(doc, layout, column, levels, height, warnings);
+            count += CreateColumns(doc, layout, column, levels, warnings);
         }
 
+        BuildTrace.Phase("columns", watch);
         return count;
     }
 
-    private static Floor CreateSlab(Document doc, BuildingLayout layout, FloorType type, Level level, double offset)
+    /// <summary>
+    /// Slab of floor i must cover the floor below and the floor itself, because their outlines can differ.
+    /// Same outline: used as is. Otherwise the union of both, and the outline of the floor below if that fails.
+    /// </summary>
+    private static Floor CreateFloorSlab(Document doc, BuildingLayout layout, FloorType type, Level level, int index)
     {
-        var loop = new CurveLoop();
-        for (var i = 0; i < layout.Outline.Count; i++)
+        var z = level.Elevation;
+        var outline = layout.Floors[index].Outline;
+        if (index == 0 || SameOutline(outline, layout.Floors[index - 1].Outline))
         {
-            var a = layout.Outline[i];
-            var b = layout.Outline[(i + 1) % layout.Outline.Count];
-            loop.Append(Line.CreateBound(Point(a, level.Elevation), Point(b, level.Elevation)));
+            return CreateSlab(doc, type, level, [OutlineLoop(outline, z)], 0);
         }
 
-        var floor = Floor.Create(doc, [loop], type.Id, level.Id);
+        var below = layout.Floors[index - 1].Outline;
+        try
+        {
+            var union = UnionLoops(below, outline, z);
+            if (union.Count > 0)
+            {
+                return CreateSlab(doc, type, level, union, 0);
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            // Fall back to the outline of the floor below.
+        }
+
+        return CreateSlab(doc, type, level, [OutlineLoop(below, z)], 0);
+    }
+
+    private static List<CurveLoop> UnionLoops(IReadOnlyList<PlanPoint> below, IReadOnlyList<PlanPoint> outline, double z)
+    {
+        // Two thin solids ending at z, so the top face of the union lies in the plane z.
+        var thickness = Feet(0.5);
+        var lower = GeometryCreationUtilities.CreateExtrusionGeometry(
+            [OutlineLoop(below, z - thickness)], XYZ.BasisZ, thickness);
+        var upper = GeometryCreationUtilities.CreateExtrusionGeometry(
+            [OutlineLoop(outline, z - thickness)], XYZ.BasisZ, thickness);
+        var union = BooleanOperationsUtils.ExecuteBooleanOperation(lower, upper, BooleanOperationsType.Union);
+
+        foreach (Face face in union.Faces)
+        {
+            if (face is PlanarFace { FaceNormal.Z: > 0.99 } top && Math.Abs(top.Origin.Z - z) < Feet(0.001))
+            {
+                return top.GetEdgesAsCurveLoops().ToList();
+            }
+        }
+
+        return [];
+    }
+
+    private static bool SameOutline(IReadOnlyList<PlanPoint> a, IReadOnlyList<PlanPoint> b)
+    {
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < a.Count; i++)
+        {
+            if (Math.Abs(a[i].X - b[i].X) > ParameterLimits.Tolerance || Math.Abs(a[i].Y - b[i].Y) > ParameterLimits.Tolerance)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static Floor CreateSlab(Document doc, FloorType type, Level level, IList<CurveLoop> loops, double offset)
+    {
+        var floor = Floor.Create(doc, loops, type.Id, level.Id);
         if (offset != 0)
         {
             var parameter = floor.get_Parameter(BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM);
@@ -244,8 +354,19 @@ internal static class RevitBuilder
         return floor;
     }
 
+    private static CurveLoop OutlineLoop(IReadOnlyList<PlanPoint> outline, double z)
+    {
+        var loop = new CurveLoop();
+        for (var i = 0; i < outline.Count; i++)
+        {
+            loop.Append(Line.CreateBound(Point(outline[i], z), Point(outline[(i + 1) % outline.Count], z)));
+        }
+
+        return loop;
+    }
+
     private static int CreateColumns(Document doc, BuildingLayout layout, FamilySymbol symbol, List<Level> levels,
-        double height, List<string> warnings)
+        List<string> warnings)
     {
         if (!symbol.IsActive)
         {
@@ -263,8 +384,8 @@ internal static class RevitBuilder
             var level = levels[i];
             // The top storey has no level above it: the top is the same level plus one floor height.
             var topLevel = i + 1 < levels.Count ? levels[i + 1] : level;
-            var topOffset = i + 1 < levels.Count ? 0 : height;
-            foreach (var position in layout.Columns)
+            var topOffset = i + 1 < levels.Count ? 0 : Feet(layout.Floors[i].Height);
+            foreach (var position in layout.Floors[i].Columns)
             {
                 var column = doc.Create.NewFamilyInstance(Point(position, level.Elevation), symbol, level, structuralType);
                 MarkElement(column);
@@ -312,8 +433,11 @@ internal static class RevitBuilder
         return false;
     }
 
-    /// <summary>Deletes everything generated earlier and returns how many elements it found.</summary>
-    private static int DeleteGenerated(Document doc)
+    /// <summary>
+    /// Deletes everything generated earlier and returns how many elements it found.
+    /// The glass wall type is kept for rebuilds and removed only by Clear.
+    /// </summary>
+    private static int DeleteGenerated(Document doc, bool deleteGlassType)
     {
         var commentsId = new ElementId(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
         var marked = new FilteredElementCollector(doc)
@@ -337,7 +461,30 @@ internal static class RevitBuilder
         DeleteExisting(doc, marked);
         DeleteExisting(doc, levels);
         DeleteExisting(doc, grids);
+        if (deleteGlassType)
+        {
+            DeleteGlassType(doc);
+        }
+
         return marked.Count + levels.Count + grids.Count;
+    }
+
+    private static void DeleteGlassType(Document doc)
+    {
+        var type = new FilteredElementCollector(doc)
+            .OfClass(typeof(WallType))
+            .FirstOrDefault(t => t.Name == FacadeBuilder.GlassTypeName);
+        if (type is null)
+        {
+            return;
+        }
+
+        // Deleting a type deletes its instances, so a type used by walls of the user stays.
+        var used = new FilteredElementCollector(doc).OfClass(typeof(Wall)).Any(w => w.GetTypeId() == type.Id);
+        if (!used)
+        {
+            doc.Delete(type.Id);
+        }
     }
 
     private static void DeleteExisting(Document doc, List<ElementId> ids)
@@ -388,7 +535,7 @@ internal static class RevitBuilder
         return null;
     }
 
-    private static void MarkElement(Element element)
+    internal static void MarkElement(Element element)
     {
         var comments = element.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
         if (comments is not { IsReadOnly: false })
@@ -399,9 +546,9 @@ internal static class RevitBuilder
         comments.Set(Mark);
     }
 
-    private static double Feet(double meters) => UnitUtils.ConvertToInternalUnits(meters, UnitTypeId.Meters);
+    internal static double Feet(double meters) => UnitUtils.ConvertToInternalUnits(meters, UnitTypeId.Meters);
 
-    private static XYZ Point(PlanPoint p, double z) => new(Feet(p.X), Feet(p.Y), z);
+    internal static XYZ Point(PlanPoint p, double z) => new(Feet(p.X), Feet(p.Y), z);
 
     private static T InGroup<T>(Document doc, string name, Func<T> work)
     {

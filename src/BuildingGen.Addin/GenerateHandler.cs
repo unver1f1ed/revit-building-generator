@@ -17,14 +17,33 @@ internal sealed class GenerateHandler : IExternalEventHandler, IBuildingService
     internal void Attach(ExternalEvent externalEvent) => _event = externalEvent;
 
     public void RequestBuild(BuildingParameters parameters, DisplayOptions display) =>
-        Enqueue(new Request(BuildAction.Build, parameters));
+        Enqueue(new Request(BuildAction.Build, parameters, display));
 
-    // Stub: coloring comes with the facade work.
+    /// <summary>
+    /// The latest request wins, but recoloring never replaces a pending build or clear:
+    /// it joins a pending build and is dropped after a pending clear.
+    /// </summary>
     public void RequestDisplay(DisplayOptions display)
     {
+        lock (_lock)
+        {
+            switch (_pending?.Action)
+            {
+                case BuildAction.Build:
+                    _pending = _pending with { Display = display };
+                    return;
+                case BuildAction.Clear:
+                    return;
+                default:
+                    _pending = new Request(BuildAction.Display, null, display);
+                    break;
+            }
+        }
+
+        _event?.Raise();
     }
 
-    public void RequestClear() => Enqueue(new Request(BuildAction.Clear, null));
+    public void RequestClear() => Enqueue(new Request(BuildAction.Clear, null, null));
 
     public string GetName() => "BuildingGen.GenerateHandler";
 
@@ -111,6 +130,12 @@ internal sealed class GenerateHandler : IExternalEventHandler, IBuildingService
             return new BuildResult(BuildAction.Clear, null, [], 0, 0, deleted, 0);
         }
 
+        if (request.Action == BuildAction.Display)
+        {
+            var colored = RevitBuilder.Recolor(doc, request.Display!);
+            return new BuildResult(BuildAction.Display, null, [], 0, 0, colored, 0);
+        }
+
         var parameters = request.Parameters!;
         var errors = ParameterValidator.Validate(parameters);
         if (errors.Count > 0)
@@ -119,7 +144,7 @@ internal sealed class GenerateHandler : IExternalEventHandler, IBuildingService
         }
 
         var layout = LayoutCalculator.Calculate(parameters);
-        var outcome = RevitBuilder.Build(uiDoc, parameters, layout);
+        var outcome = RevitBuilder.Build(uiDoc, parameters, layout, request.Display!);
         return new BuildResult(BuildAction.Build, null, outcome.Warnings, parameters.Floors, layout.TotalArea,
             outcome.ElementCount, 0);
     }
@@ -127,5 +152,5 @@ internal sealed class GenerateHandler : IExternalEventHandler, IBuildingService
     private static BuildResult Failure(BuildAction action, string error) =>
         new(action, error, [], 0, 0, 0, 0);
 
-    private sealed record Request(BuildAction Action, BuildingParameters? Parameters);
+    private sealed record Request(BuildAction Action, BuildingParameters? Parameters, DisplayOptions? Display);
 }
