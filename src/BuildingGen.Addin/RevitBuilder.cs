@@ -1,4 +1,5 @@
 using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
 using BuildingGen.Core;
 
 namespace BuildingGen.Addin;
@@ -13,6 +14,16 @@ internal static class RevitBuilder
 {
     internal const string Mark = "AECGEN";
     private const string LevelPrefix = "GEN Поверх ";
+    private const string GridPrefix = "GEN-";
+
+    // Base level, top level, base offset, top offset. Structural columns normally use the first set.
+    private static readonly (BuiltInParameter BaseLevel, BuiltInParameter TopLevel, BuiltInParameter BaseOffset, BuiltInParameter TopOffset)[] ColumnParameterSets =
+    [
+        (BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, BuiltInParameter.FAMILY_TOP_LEVEL_PARAM,
+            BuiltInParameter.FAMILY_BASE_LEVEL_OFFSET_PARAM, BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM),
+        (BuiltInParameter.SCHEDULE_BASE_LEVEL_PARAM, BuiltInParameter.SCHEDULE_TOP_LEVEL_PARAM,
+            BuiltInParameter.SCHEDULE_BASE_LEVEL_OFFSET_PARAM, BuiltInParameter.SCHEDULE_TOP_LEVEL_OFFSET_PARAM)
+    ];
 
     public static BuildOutcome Build(Autodesk.Revit.UI.UIDocument uiDoc, BuildingParameters p, BuildingLayout layout)
     {
@@ -38,6 +49,8 @@ internal static class RevitBuilder
     private static int Create(Document doc, BuildingParameters p, BuildingLayout layout, List<string> warnings)
     {
         var wallType = FindWallType(doc);
+        var floorType = FindFloorType(doc);
+        var column = FindColumnSymbol(doc);
         var height = Feet(p.FloorHeight);
         var count = 0;
 
@@ -53,18 +66,145 @@ internal static class RevitBuilder
 
         foreach (var level in levels)
         {
+            var z = level.Elevation;
             for (var i = 0; i < layout.Outline.Count; i++)
             {
                 var a = layout.Outline[i];
                 var b = layout.Outline[(i + 1) % layout.Outline.Count];
-                var line = Line.CreateBound(Point(a, level.Elevation), Point(b, level.Elevation));
-                var wall = Wall.Create(doc, line, wallType.Id, level.Id, height, 0, false, false);
-                MarkElement(wall);
+                var line = Line.CreateBound(Point(a, z), Point(b, z));
+                MarkElement(Wall.Create(doc, line, wallType.Id, level.Id, height, 0, false, false));
+                count++;
+            }
+
+            MarkElement(CreateSlab(doc, layout, floorType, level, 0));
+            count++;
+        }
+
+        // Roof slab sits on the last level, one floor height above it.
+        MarkElement(CreateSlab(doc, layout, floorType, levels[^1], height));
+        count++;
+
+        var topElevation = levels[^1].Elevation + height;
+        foreach (var axis in layout.Axes)
+        {
+            var line = Line.CreateBound(Point(axis.Start, 0), Point(axis.End, 0));
+            var grid = Grid.Create(doc, line);
+            grid.Name = axis.Name;
+            try
+            {
+                grid.SetVerticalExtents(-Feet(1), topElevation + Feet(1));
+            }
+            catch (Exception)
+            {
+                // Extents only affect how far the grid shows in elevations.
+            }
+
+            count++;
+        }
+
+        if (column is null)
+        {
+            warnings.Add("Колони пропущено: у проєкті немає сімейства колон");
+        }
+        else
+        {
+            count += CreateColumns(doc, layout, column, levels, height, warnings);
+        }
+
+        return count;
+    }
+
+    private static Floor CreateSlab(Document doc, BuildingLayout layout, FloorType type, Level level, double offset)
+    {
+        var loop = new CurveLoop();
+        for (var i = 0; i < layout.Outline.Count; i++)
+        {
+            var a = layout.Outline[i];
+            var b = layout.Outline[(i + 1) % layout.Outline.Count];
+            loop.Append(Line.CreateBound(Point(a, level.Elevation), Point(b, level.Elevation)));
+        }
+
+        var floor = Floor.Create(doc, [loop], type.Id, level.Id);
+        if (offset != 0)
+        {
+            var parameter = floor.get_Parameter(BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM);
+            if (parameter is not { IsReadOnly: false })
+            {
+                throw new BuildFailure("Не вдалося підняти покрівельну плиту: параметр зміщення недоступний.");
+            }
+
+            parameter.Set(offset);
+        }
+
+        return floor;
+    }
+
+    private static int CreateColumns(Document doc, BuildingLayout layout, FamilySymbol symbol, List<Level> levels,
+        double height, List<string> warnings)
+    {
+        if (!symbol.IsActive)
+        {
+            symbol.Activate();
+            doc.Regenerate();
+        }
+
+        var structural = symbol.Category?.BuiltInCategory == BuiltInCategory.OST_StructuralColumns;
+        var structuralType = structural ? StructuralType.Column : StructuralType.NonStructural;
+        var constrained = true;
+        var count = 0;
+
+        for (var i = 0; i < levels.Count; i++)
+        {
+            var level = levels[i];
+            // The top storey has no level above it: the top is the same level plus one floor height.
+            var topLevel = i + 1 < levels.Count ? levels[i + 1] : level;
+            var topOffset = i + 1 < levels.Count ? 0 : height;
+            foreach (var position in layout.Columns)
+            {
+                var column = doc.Create.NewFamilyInstance(Point(position, level.Elevation), symbol, level, structuralType);
+                MarkElement(column);
+                constrained &= SetColumnHeight(column, level.Id, topLevel.Id, topOffset);
                 count++;
             }
         }
 
+        if (!constrained)
+        {
+            warnings.Add("Висоту колон не вдалося задати через рівні: колони мають висоту за замовчуванням");
+        }
+
         return count;
+    }
+
+    private static bool SetColumnHeight(FamilyInstance column, ElementId baseLevel, ElementId topLevel, double topOffset)
+    {
+        foreach (var set in ColumnParameterSets)
+        {
+            var top = column.get_Parameter(set.TopLevel);
+            var topShift = column.get_Parameter(set.TopOffset);
+            if (top is null || top.IsReadOnly || topShift is null || topShift.IsReadOnly)
+            {
+                continue;
+            }
+
+            var baseParameter = column.get_Parameter(set.BaseLevel);
+            if (baseParameter is { IsReadOnly: false })
+            {
+                baseParameter.Set(baseLevel);
+            }
+
+            var baseShift = column.get_Parameter(set.BaseOffset);
+            if (baseShift is { IsReadOnly: false })
+            {
+                baseShift.Set(0.0);
+            }
+
+            top.Set(topLevel);
+            topShift.Set(topOffset);
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>Deletes everything generated earlier and returns how many elements it found.</summary>
@@ -82,10 +222,17 @@ internal static class RevitBuilder
             .Select(e => e.Id)
             .ToList();
 
+        var grids = new FilteredElementCollector(doc)
+            .OfClass(typeof(Grid))
+            .Where(e => e.Name.StartsWith(GridPrefix, StringComparison.Ordinal))
+            .Select(e => e.Id)
+            .ToList();
+
         // Deleting a level can remove dependent elements, so each step skips ids that are already gone.
         DeleteExisting(doc, marked);
         DeleteExisting(doc, levels);
-        return marked.Count + levels.Count;
+        DeleteExisting(doc, grids);
+        return marked.Count + levels.Count + grids.Count;
     }
 
     private static void DeleteExisting(Document doc, List<ElementId> ids)
@@ -109,8 +256,43 @@ internal static class RevitBuilder
                ?? throw new BuildFailure("У проєкті немає типу стіни. Додай базовий тип стіни і спробуй ще раз.");
     }
 
-    private static void MarkElement(Element element) =>
-        element.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set(Mark);
+    private static FloorType FindFloorType(Document doc) =>
+        new FilteredElementCollector(doc)
+            .OfClass(typeof(FloorType))
+            .Cast<FloorType>()
+            .FirstOrDefault(t => !t.IsFoundationSlab)
+        ?? throw new BuildFailure("У проєкті немає типу перекриття. Додай тип перекриття і спробуй ще раз.");
+
+    /// <summary>First activated structural column symbol, then any structural one, then architectural columns.</summary>
+    private static FamilySymbol? FindColumnSymbol(Document doc)
+    {
+        foreach (var category in new[] { BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_Columns })
+        {
+            var symbols = new FilteredElementCollector(doc)
+                .OfCategory(category)
+                .OfClass(typeof(FamilySymbol))
+                .Cast<FamilySymbol>()
+                .ToList();
+            var symbol = symbols.FirstOrDefault(s => s.IsActive) ?? symbols.FirstOrDefault();
+            if (symbol is not null)
+            {
+                return symbol;
+            }
+        }
+
+        return null;
+    }
+
+    private static void MarkElement(Element element)
+    {
+        var comments = element.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
+        if (comments is not { IsReadOnly: false })
+        {
+            throw new BuildFailure("Не вдалося позначити елемент: параметр Comments недоступний.");
+        }
+
+        comments.Set(Mark);
+    }
 
     private static double Feet(double meters) => UnitUtils.ConvertToInternalUnits(meters, UnitTypeId.Meters);
 
