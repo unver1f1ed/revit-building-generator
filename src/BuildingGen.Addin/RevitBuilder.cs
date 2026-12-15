@@ -153,43 +153,46 @@ internal static class RevitBuilder
 
     private static int Create(Document doc, BuildingParameters p, BuildingLayout layout, List<string> warnings)
     {
+        var watch = BuildTrace.Start();
         var wallType = FindWallType(doc);
         var floorType = FindFloorType(doc);
         var column = FindColumnSymbol(doc);
-        var height = Feet(p.FloorHeight);
+        var floors = layout.Floors;
         var count = 0;
 
-        var levels = new List<Level>(layout.LevelElevations.Count);
-        for (var i = 0; i < layout.LevelElevations.Count; i++)
+        var levels = new List<Level>(floors.Count);
+        for (var i = 0; i < floors.Count; i++)
         {
-            var level = Level.Create(doc, Feet(layout.LevelElevations[i]));
+            var level = Level.Create(doc, Feet(floors[i].Elevation));
             level.Name = LevelPrefix + (i + 1);
             levels.Add(level);
         }
 
         count += levels.Count;
+        BuildTrace.Phase("levels", watch);
 
-        foreach (var level in levels)
+        for (var i = 0; i < floors.Count; i++)
         {
-            var z = level.Elevation;
-            for (var i = 0; i < layout.Outline.Count; i++)
+            var floor = floors[i];
+            var level = levels[i];
+            foreach (var segment in floor.Walls)
             {
-                var a = layout.Outline[i];
-                var b = layout.Outline[(i + 1) % layout.Outline.Count];
-                var line = Line.CreateBound(Point(a, z), Point(b, z));
-                MarkElement(Wall.Create(doc, line, wallType.Id, level.Id, height, 0, false, false));
+                CreateWall(doc, segment, wallType, level, Feet(floor.Height));
                 count++;
             }
 
-            MarkElement(CreateSlab(doc, layout, floorType, level, 0));
+            MarkElement(CreateFloorSlab(doc, layout, floorType, level, i));
             count++;
         }
 
+        BuildTrace.Phase("walls and slabs", watch);
+
         // Roof slab sits on the last level, one floor height above it.
-        MarkElement(CreateSlab(doc, layout, floorType, levels[^1], height));
+        var last = floors[^1];
+        MarkElement(CreateSlab(doc, floorType, levels[^1], [OutlineLoop(last.Outline, levels[^1].Elevation)], Feet(last.Height)));
         count++;
 
-        var topElevation = levels[^1].Elevation + height;
+        var topElevation = levels[^1].Elevation + Feet(last.Height);
         foreach (var axis in layout.Axes)
         {
             var line = Line.CreateBound(Point(axis.Start, 0), Point(axis.End, 0));
@@ -207,29 +210,125 @@ internal static class RevitBuilder
             count++;
         }
 
+        BuildTrace.Phase("roof and grids", watch);
+
         if (column is null)
         {
             warnings.Add("Колони пропущено: у проєкті немає сімейства колон");
         }
         else
         {
-            count += CreateColumns(doc, layout, column, levels, height, warnings);
+            count += CreateColumns(doc, layout, column, levels, warnings);
         }
 
+        BuildTrace.Phase("columns", watch);
         return count;
     }
 
-    private static Floor CreateSlab(Document doc, BuildingLayout layout, FloorType type, Level level, double offset)
+    private static Wall CreateWall(Document doc, WallSegment segment, WallType type, Level level, double height)
     {
-        var loop = new CurveLoop();
-        for (var i = 0; i < layout.Outline.Count; i++)
+        var z = level.Elevation;
+        var line = Line.CreateBound(Point(segment.Start, z), Point(segment.End, z));
+        var wall = Wall.Create(doc, line, type.Id, level.Id, height, 0, false, false);
+        MarkElement(wall);
+        FaceOutside(wall, segment);
+        return wall;
+    }
+
+    /// <summary>The outside of a segment is to the right of Start to End.</summary>
+    private static XYZ Outward(WallSegment segment)
+    {
+        var dx = segment.End.X - segment.Start.X;
+        var dy = segment.End.Y - segment.Start.Y;
+        return new XYZ(dy, -dx, 0).Normalize();
+    }
+
+    private static void FaceOutside(Wall wall, WallSegment segment)
+    {
+        // Curtain and stacked walls have no exterior face: Orientation does not change when they are flipped.
+        if (wall.WallType.Kind != WallKind.Basic)
         {
-            var a = layout.Outline[i];
-            var b = layout.Outline[(i + 1) % layout.Outline.Count];
-            loop.Append(Line.CreateBound(Point(a, level.Elevation), Point(b, level.Elevation)));
+            return;
         }
 
-        var floor = Floor.Create(doc, [loop], type.Id, level.Id);
+        if (wall.Orientation.DotProduct(Outward(segment)) < 0)
+        {
+            wall.Flip();
+        }
+    }
+
+    /// <summary>
+    /// Slab of floor i must cover the floor below and the floor itself, because their outlines can differ.
+    /// Same outline: used as is. Otherwise the union of both, and the outline of the floor below if that fails.
+    /// </summary>
+    private static Floor CreateFloorSlab(Document doc, BuildingLayout layout, FloorType type, Level level, int index)
+    {
+        var z = level.Elevation;
+        var outline = layout.Floors[index].Outline;
+        if (index == 0 || SameOutline(outline, layout.Floors[index - 1].Outline))
+        {
+            return CreateSlab(doc, type, level, [OutlineLoop(outline, z)], 0);
+        }
+
+        var below = layout.Floors[index - 1].Outline;
+        try
+        {
+            var union = UnionLoops(below, outline, z);
+            if (union.Count > 0)
+            {
+                return CreateSlab(doc, type, level, union, 0);
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            // Fall back to the outline of the floor below.
+        }
+
+        return CreateSlab(doc, type, level, [OutlineLoop(below, z)], 0);
+    }
+
+    private static List<CurveLoop> UnionLoops(IReadOnlyList<PlanPoint> below, IReadOnlyList<PlanPoint> outline, double z)
+    {
+        // Two thin solids ending at z, so the top face of the union lies in the plane z.
+        var thickness = Feet(0.5);
+        var lower = GeometryCreationUtilities.CreateExtrusionGeometry(
+            [OutlineLoop(below, z - thickness)], XYZ.BasisZ, thickness);
+        var upper = GeometryCreationUtilities.CreateExtrusionGeometry(
+            [OutlineLoop(outline, z - thickness)], XYZ.BasisZ, thickness);
+        var union = BooleanOperationsUtils.ExecuteBooleanOperation(lower, upper, BooleanOperationsType.Union);
+
+        foreach (Face face in union.Faces)
+        {
+            if (face is PlanarFace { FaceNormal.Z: > 0.99 } top && Math.Abs(top.Origin.Z - z) < Feet(0.001))
+            {
+                return top.GetEdgesAsCurveLoops().ToList();
+            }
+        }
+
+        return [];
+    }
+
+    private static bool SameOutline(IReadOnlyList<PlanPoint> a, IReadOnlyList<PlanPoint> b)
+    {
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < a.Count; i++)
+        {
+            if (Math.Abs(a[i].X - b[i].X) > ParameterLimits.Tolerance || Math.Abs(a[i].Y - b[i].Y) > ParameterLimits.Tolerance)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static Floor CreateSlab(Document doc, FloorType type, Level level, IList<CurveLoop> loops, double offset)
+    {
+        var floor = Floor.Create(doc, loops, type.Id, level.Id);
         if (offset != 0)
         {
             var parameter = floor.get_Parameter(BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM);
@@ -244,8 +343,19 @@ internal static class RevitBuilder
         return floor;
     }
 
+    private static CurveLoop OutlineLoop(IReadOnlyList<PlanPoint> outline, double z)
+    {
+        var loop = new CurveLoop();
+        for (var i = 0; i < outline.Count; i++)
+        {
+            loop.Append(Line.CreateBound(Point(outline[i], z), Point(outline[(i + 1) % outline.Count], z)));
+        }
+
+        return loop;
+    }
+
     private static int CreateColumns(Document doc, BuildingLayout layout, FamilySymbol symbol, List<Level> levels,
-        double height, List<string> warnings)
+        List<string> warnings)
     {
         if (!symbol.IsActive)
         {
@@ -263,8 +373,8 @@ internal static class RevitBuilder
             var level = levels[i];
             // The top storey has no level above it: the top is the same level plus one floor height.
             var topLevel = i + 1 < levels.Count ? levels[i + 1] : level;
-            var topOffset = i + 1 < levels.Count ? 0 : height;
-            foreach (var position in layout.Columns)
+            var topOffset = i + 1 < levels.Count ? 0 : Feet(layout.Floors[i].Height);
+            foreach (var position in layout.Floors[i].Columns)
             {
                 var column = doc.Create.NewFamilyInstance(Point(position, level.Elevation), symbol, level, structuralType);
                 MarkElement(column);
