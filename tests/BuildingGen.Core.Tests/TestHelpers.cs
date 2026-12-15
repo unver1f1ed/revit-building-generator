@@ -37,4 +37,22 @@ internal static class TestHelpers
         }
         return sum;
     }
+
+    /// <summary>Independent point test: inside by ray casting, or within tolerance of an edge.</summary>
+    public static bool InsideOrOn(IReadOnlyList<PlanPoint> poly, PlanPoint p, double tol = 1e-6)
+    {
+        var inside = false;
+        for (int i = 0, j = poly.Count - 1; i < poly.Count; j = i++)
+        {
+            PlanPoint a = poly[j], b = poly[i];
+            double dx = b.X - a.X, dy = b.Y - a.Y;
+            var t = Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / (dx * dx + dy * dy), 0, 1);
+            var dist = Math.Sqrt(Math.Pow(p.X - (a.X + t * dx), 2) + Math.Pow(p.Y - (a.Y + t * dy), 2));
+            if (dist <= tol)
+                return true;
+            if ((a.Y > p.Y) != (b.Y > p.Y) && p.X < dx * (p.Y - a.Y) / dy + a.X)
+                inside = !inside;
+        }
+        return inside;
+    }
 }

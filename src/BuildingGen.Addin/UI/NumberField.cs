@@ -6,13 +6,15 @@ namespace BuildingGen.Addin.UI;
 public sealed class NumberField : NotifyObject
 {
     private readonly int _decimals;
+    private readonly bool _strictRange;
     private double _value;
     private string _text;
     private bool _isVisible = true;
 
     public NumberField(string label, string unit, double minimum, double maximum, double step, int decimals,
-        double value, bool isEditable = true)
+        double value, bool isEditable = true, bool strictRange = true)
     {
+        _strictRange = strictRange;
         Label = label;
         Unit = unit;
         Minimum = minimum;
@@ -72,8 +74,12 @@ public sealed class NumberField : NotifyObject
         }
     }
 
-    /// <summary>True when the value is not a number or is outside the slider range.</summary>
-    public bool HasError => !double.IsFinite(_value) || _value < Minimum - 1e-9 || _value > Maximum + 1e-9;
+    /// <summary>
+    /// True when the value is not a number or is outside the slider range. With a loose range only
+    /// values that are not positive count, the slider range is then just a convenience.
+    /// </summary>
+    public bool HasError => !double.IsFinite(_value)
+        || (_strictRange ? _value < Minimum - 1e-9 || _value > Maximum + 1e-9 : _value <= 0);
 
     private void SetValue(double value, bool updateText)
     {

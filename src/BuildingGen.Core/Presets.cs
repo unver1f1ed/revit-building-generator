@@ -15,6 +15,9 @@ public static class Presets
             Length = 24,
             GridStepX = 6,
             GridStepY = 6,
+            Facade = FacadeStyle.Mixed,
+            WindowStep = 3,
+            Use = BuildingUse.Office,
         }),
         new("Житловий L 9 поверхів", new BuildingParameters
         {
@@ -26,6 +29,9 @@ public static class Presets
             WingWidth = 12,
             GridStepX = 6,
             GridStepY = 6,
+            Facade = FacadeStyle.Windows,
+            WindowStep = 3,
+            Use = BuildingUse.Residential,
         }),
         new("Склад 1 поверх, крок 12 м", new BuildingParameters
         {
@@ -36,6 +42,37 @@ public static class Presets
             Length = 36,
             GridStepX = 12,
             GridStepY = 12,
+            Facade = FacadeStyle.Solid,
+            Use = BuildingUse.Office,
+        }),
+        new("Скручена вежа 20 поверхів", new BuildingParameters
+        {
+            Floors = 20,
+            FloorHeight = 3.4,
+            Shape = FootprintShape.Rectangle,
+            Width = 24,
+            Length = 24,
+            GridStepX = 6,
+            GridStepY = 6,
+            TaperPercent = 25,
+            TwistPerFloor = 4,
+            Facade = FacadeStyle.Glass,
+            Use = BuildingUse.Mixed,
+        }),
+        new("Вежа з терасами", new BuildingParameters
+        {
+            Floors = 12,
+            FloorHeight = 3.2,
+            Shape = FootprintShape.Rectangle,
+            Width = 36,
+            Length = 24,
+            GridStepX = 6,
+            GridStepY = 6,
+            TaperPercent = 45,
+            Ledges = 3,
+            Facade = FacadeStyle.Windows,
+            WindowStep = 3,
+            Use = BuildingUse.Residential,
         }),
     ];
 }
